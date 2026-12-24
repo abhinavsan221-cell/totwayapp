@@ -297,7 +297,7 @@ export const BookingsPage: React.FC = () => {
 
       {/* LIST VIEW */}
       {viewMode === 'list' && (
-        <>
+        <div key="bookings-list-view" className="space-y-6 totway-tab-enter">
           {/* Filter Pills + Search */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
@@ -542,12 +542,15 @@ export const BookingsPage: React.FC = () => {
               </div>
             </>
           )}
-        </>
+        </div>
       )}
 
       {/* CALENDAR VIEW */}
       {viewMode === 'calendar' && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        <div
+          key="bookings-calendar-view"
+          className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start totway-tab-enter"
+        >
           <Card className="xl:col-span-8 p-4 sm:p-6">
             <div className="flex items-center justify-between gap-2 mb-5">
               <h2 className="font-heading text-xl text-[var(--fg)]">

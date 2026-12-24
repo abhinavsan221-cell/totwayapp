@@ -454,7 +454,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({ initialTab = 'cust
           TAB 1: ALL CUSTOMERS
          ================================================================= */}
       {activeTab === 'customers' && (
-        <div className="space-y-4">
+        <div key="tab-customers" className="space-y-4 totway-tab-enter">
           {/* Simple Search Bar */}
           <div className="relative max-w-md">
             <Search className="w-4 h-4 text-[var(--fg-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -795,7 +795,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({ initialTab = 'cust
           TAB 2: DRIVE FOLDERS (Strictly Internal Admin-Only)
          ================================================================= */}
       {activeTab === 'drive' && (
-        <div className="space-y-5">
+        <div key="tab-drive" className="space-y-5 totway-tab-enter">
           {/* Calm Privacy Notice */}
           <div className="p-4 rounded-2xl bg-[var(--secondary)]/70 border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0">

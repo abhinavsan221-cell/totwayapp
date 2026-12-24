@@ -135,7 +135,7 @@ export const Field: React.FC<FieldProps> = ({
 );
 
 export const inputBaseClass =
-  'w-full h-11 md:h-10 px-3.5 rounded-[10px] bg-[var(--card)] border border-[var(--border)] text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 transition-all';
+  'w-full h-11 md:h-10 px-3.5 rounded-[10px] bg-[var(--card)] border border-[var(--border)] text-base md:text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 transition-all';
 
 export const Input = React.forwardRef<
   HTMLInputElement,
@@ -161,7 +161,7 @@ export const Textarea = React.forwardRef<
 >(({ className = '', ...props }, ref) => (
   <textarea
     ref={ref}
-    className={`w-full px-3.5 py-2.5 rounded-[10px] bg-[var(--card)] border border-[var(--border)] text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 transition-all resize-y ${className}`}
+    className={`w-full px-3.5 py-2.5 rounded-[10px] bg-[var(--card)] border border-[var(--border)] text-base md:text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 transition-all resize-y ${className}`}
     {...props}
   />
 ));
@@ -238,11 +238,11 @@ export const Modal: React.FC<{
   return (
     <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4 no-print">
       <div
-        className="fixed inset-0 bg-[#190F0A]/50 backdrop-blur-[2px] transition-opacity"
+        className="fixed inset-0 bg-[#190F0A]/50 backdrop-blur-[2px] totway-backdrop-enter"
         onClick={onClose}
       />
       <div
-        className={`relative z-10 w-full ${widthClass} max-h-[94dvh] md:max-h-[90vh] flex flex-col bg-[var(--bg)] border border-[var(--border)] rounded-t-3xl md:rounded-2xl shadow-2xl overflow-hidden`}
+        className={`relative z-10 w-full ${widthClass} max-h-[94dvh] md:max-h-[90vh] flex flex-col bg-[var(--bg)] border border-[var(--border)] rounded-t-3xl md:rounded-2xl shadow-2xl overflow-hidden totway-modal-enter`}
       >
         <div className="flex items-start justify-between gap-3 px-5 py-4 bg-[var(--card)] border-b border-[var(--border)] shrink-0">
           <div className="min-w-0">

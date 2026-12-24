@@ -435,7 +435,7 @@ export const PackagesPage: React.FC<PackagesPageProps> = ({ initialTab = 'packag
 
       {/* ======================== PACKAGES TAB ======================== */}
       {activeTab === 'packages' && (
-        <>
+        <div key="tab-packages" className="totway-tab-enter">
           {sortedPackages.length === 0 ? (
             <EmptyState
               icon={<PackageIcon className="w-5 h-5" />}
@@ -531,12 +531,12 @@ export const PackagesPage: React.FC<PackagesPageProps> = ({ initialTab = 'packag
               })}
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* ======================== OFFERS & COUPONS TAB ======================== */}
       {activeTab === 'offers' && (
-        <>
+        <div key="tab-offers" className="totway-tab-enter">
           {offers.length === 0 ? (
             <EmptyState
               icon={<Tag className="w-5 h-5" />}
@@ -659,7 +659,7 @@ export const PackagesPage: React.FC<PackagesPageProps> = ({ initialTab = 'packag
               })}
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* ======================== ADD / EDIT PACKAGE MODAL ======================== */}

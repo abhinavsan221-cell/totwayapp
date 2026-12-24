@@ -368,7 +368,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
           </Card>
         </aside>
 
-        <div className="lg:col-span-9 min-w-0 space-y-6">
+        <div key={`settings-tab-${activeTab}`} className="lg:col-span-9 min-w-0 space-y-6 totway-tab-enter">
           {/* ================ 1. BUSINESS & LOGO ================ */}
           {activeTab === 'business' && (
             <Card className="p-5 sm:p-7 space-y-6">

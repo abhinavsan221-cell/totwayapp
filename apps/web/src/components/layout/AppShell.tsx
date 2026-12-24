@@ -127,7 +127,7 @@ export const ToastStack: React.FC = () => {
           <div
             key={toast.id}
             role="status"
-            className={`pointer-events-auto flex items-start gap-3 px-4 py-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] border-l-4 ${meta.borderClass} shadow-[var(--shadow-float)]`}
+            className={`pointer-events-auto flex items-start gap-3 px-4 py-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] border-l-4 ${meta.borderClass} shadow-[var(--shadow-float)] totway-toast-enter`}
           >
             <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${meta.iconClass}`} />
             <div className="flex-1 min-w-0">
@@ -366,8 +366,8 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
         }
       }}
     >
-      <div className="fixed inset-0 bg-[#190F0A]/50 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-xl max-h-[80dvh] flex flex-col bg-[var(--card)] border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden">
+      <div className="fixed inset-0 bg-[#190F0A]/50 backdrop-blur-[2px] totway-backdrop-enter" onClick={onClose} />
+      <div className="relative z-10 w-full max-w-xl max-h-[80dvh] flex flex-col bg-[var(--card)] border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden totway-modal-enter">
         <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border)] shrink-0">
           <Search className="w-4 h-4 text-[var(--primary)] shrink-0" />
           <input
@@ -713,10 +713,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       {tabletDrawerOpen && (
         <div className="hidden md:flex lg:hidden fixed inset-0 z-50 no-print">
           <div
-            className="fixed inset-0 bg-[#190F0A]/45 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-[#190F0A]/45 backdrop-blur-[2px] totway-backdrop-enter"
             onClick={() => setTabletDrawerOpen(false)}
           />
-          <aside className="relative z-10 w-[260px] h-full bg-[var(--sidebar)] border-r border-[var(--border)] shadow-2xl flex flex-col">
+          <aside className="relative z-10 w-[260px] h-full bg-[var(--sidebar)] border-r border-[var(--border)] shadow-2xl flex flex-col totway-drawer-enter">
             <div className="h-16 flex items-center justify-between px-4 border-b border-[var(--border)] shrink-0">
               <div className="flex items-center gap-2.5">
                 <img src={logoSrc} alt={state.settings.business.name} className="h-9 w-auto object-contain" />
@@ -888,10 +888,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       {moreSheetOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex items-end no-print">
           <div
-            className="fixed inset-0 bg-[#190F0A]/50 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-[#190F0A]/50 backdrop-blur-[2px] totway-backdrop-enter"
             onClick={() => setMoreSheetOpen(false)}
           />
-          <div className="relative z-10 w-full bg-[var(--bg)] border-t border-[var(--border)] rounded-t-3xl shadow-2xl overflow-hidden">
+          <div className="relative z-10 w-full bg-[var(--bg)] border-t border-[var(--border)] rounded-t-3xl shadow-2xl overflow-hidden totway-modal-enter">
             <div className="pt-2.5 pb-3 px-5 bg-[var(--card)] border-b border-[var(--border)]">
               <div className="w-10 h-1 rounded-full bg-[var(--border)] mx-auto mb-3" />
               <div className="flex items-center justify-between">

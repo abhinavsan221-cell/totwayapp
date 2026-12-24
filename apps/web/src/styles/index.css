@@ -69,6 +69,9 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -77,6 +80,15 @@ body {
   color: var(--fg);
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Prevent iOS Safari automatic zoom when focusing form inputs on mobile */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 .font-heading {
@@ -186,6 +198,116 @@ body {
     opacity: 1;
     transform: none;
   }
+  .totway-page-enter,
+  .totway-tab-enter,
+  .totway-backdrop-enter,
+  .totway-modal-enter,
+  .totway-drawer-enter,
+  .totway-toast-enter {
+    animation: none !important;
+  }
+}
+
+/* =========================================================================
+   Quiet Luxury Page, Tab, Modal & Drawer Transitions (GPU-Composited)
+   ========================================================================= */
+@keyframes totway-page-fade-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes totway-tab-fade-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes totway-backdrop-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes totway-sheet-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes totway-modal-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes totway-drawer-slide {
+  from {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.totway-page-enter {
+  animation: totway-page-fade-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+.totway-tab-enter {
+  animation: totway-tab-fade-rise 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+.totway-backdrop-enter {
+  animation: totway-backdrop-fade 180ms ease-out both;
+}
+
+.totway-modal-enter {
+  animation: totway-sheet-rise 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+@media (min-width: 768px) {
+  .totway-modal-enter {
+    animation-name: totway-modal-pop;
+    animation-duration: 210ms;
+  }
+}
+
+.totway-drawer-enter {
+  animation: totway-drawer-slide 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+.totway-toast-enter {
+  animation: totway-tab-fade-rise 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* Print styling for A4 Invoices */

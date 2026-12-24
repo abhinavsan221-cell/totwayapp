@@ -87,7 +87,7 @@ export const InvoicePreviewModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex flex-col bg-[#190F0A]/55 backdrop-blur-[3px] print:static print:bg-white print:block">
+    <div className="fixed inset-0 z-[60] flex flex-col bg-[#190F0A]/55 backdrop-blur-[3px] totway-backdrop-enter print:static print:bg-white print:block">
       <style>{`
         @media print {
           @page {
@@ -149,7 +149,7 @@ export const InvoicePreviewModal: React.FC = () => {
       {/* Scrollable A4 Paper Preview */}
       <div className="flex-1 overflow-y-auto px-3 py-6 sm:px-6 sm:py-8 print:overflow-visible print:p-0">
         <article
-          className="invoice-print-sheet mx-auto w-full max-w-[794px] bg-white text-[#190F0A] rounded-2xl border border-[#E6DFD8] shadow-2xl overflow-hidden"
+          className="invoice-print-sheet mx-auto w-full max-w-[794px] bg-white text-[#190F0A] rounded-2xl border border-[#E6DFD8] shadow-2xl overflow-hidden totway-modal-enter"
           style={{ colorScheme: 'light' }}
         >
           {/* Accent Bar */}

@@ -43,11 +43,11 @@ export const ProfilePhotoLightbox: React.FC<ProfilePhotoLightboxProps> = ({
       className="fixed inset-0 z-[80] flex items-center justify-center p-5 no-print"
       onClick={onClose}
     >
-      <div className="fixed inset-0 bg-[#14100D]/75 backdrop-blur-sm" />
+      <div className="fixed inset-0 bg-[#14100D]/75 backdrop-blur-sm totway-backdrop-enter" />
 
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative z-10 w-full max-w-[340px] rounded-3xl overflow-hidden bg-[var(--card)] border border-[var(--border)] shadow-2xl"
+        className="relative z-10 w-full max-w-[340px] rounded-3xl overflow-hidden bg-[var(--card)] border border-[var(--border)] shadow-2xl totway-modal-enter"
       >
         {/* Top Overlay Title Bar */}
         <div className="relative aspect-square w-full bg-[var(--secondary)] flex items-center justify-center overflow-hidden">

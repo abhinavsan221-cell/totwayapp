@@ -668,7 +668,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ initialTab = 'invoic
 
       {/* ======================== INVOICES TAB ======================== */}
       {activeTab === 'invoices' && (
-        <div className="space-y-5">
+        <div key="tab-invoices" className="space-y-5 totway-tab-enter">
           {/* Simple 3-Card Summary */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <Card className="p-5">
@@ -999,7 +999,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ initialTab = 'invoic
 
       {/* ======================== PAYMENTS & PENDING TAB ======================== */}
       {activeTab === 'payments' && (
-        <div className="space-y-8">
+        <div key="tab-payments" className="space-y-8 totway-tab-enter">
           {/* Pending Balances */}
           <section className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">

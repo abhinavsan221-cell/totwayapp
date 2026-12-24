@@ -661,7 +661,7 @@ export const BookingFormModal: React.FC = () => {
           </Button>
         }
       >
-        <div className="py-2 space-y-6">
+        <div className="py-2 space-y-6 totway-page-enter">
           {/* Warm Confirmation Header */}
           <div className="text-center space-y-2.5">
             <div className="mx-auto h-14 w-14 rounded-full bg-[var(--success-bg)] text-[var(--success)] flex items-center justify-center">
@@ -892,7 +892,7 @@ export const BookingFormModal: React.FC = () => {
             STEP 1: CUSTOMER (New vs Existing first!)
            --------------------------------------------------------------- */}
         {step === 1 && (
-          <div className="space-y-5">
+          <div key="wizard-step-1" className="space-y-5 totway-tab-enter">
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
@@ -1093,7 +1093,7 @@ export const BookingFormModal: React.FC = () => {
             STEP 2: HOSPITAL, DATE & TIME
            --------------------------------------------------------------- */}
         {step === 2 && (
-          <div className="space-y-5">
+          <div key="wizard-step-2" className="space-y-5 totway-tab-enter">
             {/* Hospital Selector or Add New */}
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -1223,7 +1223,7 @@ export const BookingFormModal: React.FC = () => {
             STEP 3: PACKAGE, OFFER & ADVANCE
            --------------------------------------------------------------- */}
         {step === 3 && (
-          <div className="space-y-5">
+          <div key="wizard-step-3" className="space-y-5 totway-tab-enter">
             {/* Clickable Package Cards */}
             <div className="space-y-2.5">
               <label className="block text-xs font-medium tracking-wide text-[var(--fg-muted)]">

@@ -17,6 +17,22 @@ import { useStudio, type NavSection } from './store/StudioContext';
 
 const INTRO_SESSION_KEY = 'totway_intro_played_v2';
 
+function getPageTransitionKey(activeNav: NavSection): string {
+  switch (activeNav) {
+    case 'customers':
+    case 'galleries':
+      return 'customers';
+    case 'packages':
+    case 'offers':
+      return 'packages';
+    case 'invoices':
+    case 'payments':
+      return 'invoices';
+    default:
+      return activeNav;
+  }
+}
+
 function renderActiveModule(
   activeNav: NavSection,
   onReplayIntro: () => void
@@ -81,7 +97,9 @@ export const App: React.FC = () => {
     return (
       <>
         {showIntro && <TotwayLogoIntro onComplete={handleIntroComplete} />}
-        <LoginPage onReplayIntro={handleReplayIntro} />
+        <div key="auth-login" className="totway-page-enter">
+          <LoginPage onReplayIntro={handleReplayIntro} />
+        </div>
         <ToastStack />
       </>
     );
@@ -90,7 +108,11 @@ export const App: React.FC = () => {
   return (
     <>
       {showIntro && <TotwayLogoIntro onComplete={handleIntroComplete} />}
-      <AppShell>{renderActiveModule(activeNav, handleReplayIntro)}</AppShell>
+      <AppShell>
+        <div key={getPageTransitionKey(activeNav)} className="totway-page-enter">
+          {renderActiveModule(activeNav, handleReplayIntro)}
+        </div>
+      </AppShell>
       <BookingFormModal />
       <InvoicePreviewModal />
       <WhatsAppComposerModal />
