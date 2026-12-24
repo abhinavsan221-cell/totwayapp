@@ -1,14 +1,14 @@
-# Implementation Plan — Totway Photography Business Management Platform
+# Implementation Plan — Totway Studios Business Management Platform
 
 ## Goal Description
 
-Build a **personal, strictly admin-only business management web application** for **Totway Photography** to run the complete newborn & hospital photography workflow in one place — on both **laptop and phone**:
+Build a **personal, strictly authenticated business management web application** for **Totway Studios** with two roles — **Admin** (full studio control) and **Staff** (scoped field/hospital workspace) — to run the complete newborn & hospital photography workflow in one place on both **laptop and phone**:
 
-> **Add Customer & Hospital → Select Package / Custom Price & GST → Save Booking → Generate Dynamic PDF Invoice → Trigger WhatsApp Greeting & PDF Delivery → Track Partial Payments → Attach Internal Admin-Only Google Drive Gallery Link.**
+> **Add Customer & Hospital → Select Package / Custom Price & GST → Save Booking → Generate Dynamic PDF Invoice → Trigger WhatsApp Greeting & PDF Delivery → Track Partial Payments → Attach Internal Google Drive Gallery Link → Export Year & Month Excel Reports.**
 
-Every business rule — packages, pricing, offers, coupons, GST (`CGST/SGST`, `IGST`, inclusive/exclusive, or disabled), invoice numbering & UPI QR, WhatsApp templates & provider mode, booking time slots, and studio branding — is **100% configurable from Settings with zero code changes**.
+Every business rule — packages, pricing, offers, coupons, GST (`CGST/SGST`, `IGST`, inclusive/exclusive, or disabled), invoice numbering & payment instructions, WhatsApp templates & provider mode, booking time slots, staff accounts, and studio branding — is **100% configurable from Settings with zero code changes**.
 
-Full system diagrams, database ER schema, and visual design tokens are documented in [architecture.md](file:///C:/Users/abhin/.gemini/antigravity/brain/343db112-1d21-44df-ae2a-a3236ba805b3/architecture.md).
+Full system diagrams, database ER schema, role-based access rules, and visual design tokens are documented in [architecture.md](file:///C:/Users/abhin/OneDrive/Desktop/baby/architecture.md).
 
 ---
 
@@ -24,10 +24,10 @@ Full system diagrams, database ER schema, and visual design tokens are documente
 >    - **Phase 4:** **Logic Fixing, Unit/Integration Tests & End-to-End Verification**.
 >    - **Phase 5:** **Cloudflare Production Deployment** (`Pages`, `Workers`, `D1`, `R2`) + WhatsApp Bridge setup.
 > 2. **R2 Storage Rule:** Cloudflare R2 stores **images only** (baby profile photos, studio logo, optional package images) behind private Admin authentication. **No PDFs are saved on R2** — invoice snapshots live in D1 and exact PDFs are generated dynamically on-the-fly in Cloudflare Workers for viewing, downloading, and WhatsApp delivery.
-> 3. **Strict Privacy & Google Drive Rule:** Zero public customer routes. Customer **Google Drive photoshoot folder links** are **strictly internal admin-only** — never shown on PDF invoices and never sent to clients via WhatsApp.
-> 4. **Admin-Only Hospitals Analytics:** Dedicated Hospitals directory & analytics visible strictly to Admin, tracking every hospital where shoots occurred, shoot dates, customers, and revenue, plus 1-tap hospital selection during booking.
-> 5. **WhatsApp Hybrid Adapter (Manual Trigger Only):** Starts with the **unofficial Node.js Baileys WhatsApp Web Bridge** (QR pairing in Admin UI, text + PDF attachment) with **Manual Trigger Only** (auto-fills message + PDF, sends only when you click Send), and supports 1-click switching in Settings to **Official WhatsApp Cloud API** or **`wa.me` fallback**.
-> 6. **Theme & Branding:** Enhanced modern editorial version of [totwaystudios.com](https://totwaystudios.com/) (`#FAF8F5` ivory linen, `#A87C51` caramel bronze, `#190F0A` deep espresso, `Playfair Display` + `Inter`, plus Warm Dark Mode) featuring your uploaded **Totway Photography** logo (original + clean transparent cutout for white PDF invoices) and 6 pre-seeded customizable starter packages.
+> 3. **Strict Privacy & Google Drive Rule:** Zero public customer routes. Customer **Google Drive photoshoot folder links** are **strictly internal studio-only** — never shown on PDF invoices and never sent to clients via WhatsApp.
+> 4. **Role-Based Access Control (Admin + Staff):** Single login page with an **Admin | Staff** toggle. Admin manages multiple staff accounts in **Settings → Staff** (create, edit, activate/disable, reset password, remove while retaining historical attribution). Staff receive a simplified 3-section workspace (**My Bookings**, **Hospitals**, **WhatsApp**) where they can create bookings (full 3-step wizard including custom price, coupons, advance, existing customers, and Drive link), view/edit only their own bookings (limited to date, time, non-cancelled status, baby name/photo, notes, and Drive link), view the full hospital list with shoot counts & revenue, add hospitals and edit only hospitals they added, and send WhatsApp messages/PDFs for their own bookings (connection status view-only, own send history only). **Staff can never cancel bookings, alter price/package/GST, record later payments, export Excel, or delete anything.**
+> 5. **WhatsApp Hybrid Adapter (Manual Trigger Only):** Starts with the **unofficial Node.js Baileys WhatsApp Web Bridge** (QR pairing in Admin UI, text + PDF attachment) with **Manual Trigger Only** (auto-fills message + PDF, sends only when clicked), and supports 1-click switching in Settings to **Official WhatsApp Cloud API** or **`wa.me` fallback**.
+> 6. **Theme & Branding:** Enhanced modern editorial version of [totwaystudios.com](https://totwaystudios.com/) (`#FAF8F5` ivory linen, `#A87C51` caramel bronze, `#190F0A` deep espresso, `Playfair Display` + `Inter`, plus Warm Dark Mode) featuring the clean **Totway** monogram logo (with `"PHOTOGRAPHY"` removed), SVG calligraphy intro animation, pinned shell layout, native-app zoom lock, Quiet Luxury page transitions, and 6 pre-seeded customizable starter packages.
 
 > [!WARNING]
 > **Unofficial WhatsApp Hosting Note (For Phase 5 Deployment)**
@@ -49,9 +49,32 @@ Upon your approval, we will define and coordinate **5 dedicated specialist subag
 
 ---
 
+## Role Permission Matrix (Admin vs. Staff)
+
+| Area | Admin | Staff |
+| :--- | :--- | :--- |
+| Dashboard, Customers page, Packages & Offers, Invoices & Payments, Settings, Excel Export | Full access | Hidden / blocked (`403` in Phase 3 API) |
+| New booking (full 3-step wizard: custom price, coupons, advance, existing customers, Drive link) | Yes | Yes |
+| View bookings (List & Calendar) | All + `Created by` badge + Staff filter | **Own bookings only** (`My Bookings`) |
+| Edit booking (`shootDate`, `shootTime`, `babyName`, `babyPhotoUrl`, `notes`, `driveFolderUrl`) | Any | **Own bookings only** |
+| Booking status changes | All statuses | **Own bookings only; `Cancelled` blocked** |
+| Change package, price, GST, record later payments, cancel booking | Yes | **No (Admin only)** |
+| Delete booking, hospital, customer, payment, or package | Yes | **Never** |
+| View/Download invoice PDF | Any booking | **Own bookings only** |
+| Hospitals: view full list with shoot counts & revenue | Yes | Yes |
+| Hospitals: add new hospital | Yes | Yes |
+| Hospitals: edit hospital | Any + `Created by` badge | **Own hospitals only** |
+| WhatsApp: send message + invoice PDF | Any booking | **Own bookings only** |
+| WhatsApp: QR pairing, disconnect, simulate, template editing | Yes | **No (connection status view-only)** |
+| WhatsApp: message history | All + `Created by` badge | **Own sends only** |
+| Staff accounts (create, edit, active/disable, reset password, remove) & activity counts | Yes (`Settings → Staff`) | No |
+| Excel export (5 sheets, Year & Month wise) | Full + `Created By` on Bookings & Hospitals | Hidden / blocked |
+
+---
+
 ## Proposed Changes (Phased Execution Blueprint)
 
-Target project directory: `C:\Users\abhin\.gemini\antigravity\scratch\totway-studio-manager`
+Target project directory: `C:\Users\abhin\OneDrive\Desktop\baby`
 
 ---
 
@@ -117,11 +140,19 @@ Built against a clean `DataRepository` interface (`src/services/repository.ts`) 
 
 #### [NEW] `apps/api` — Cloudflare Workers Backend (`backend-cloudflare-engineer`)
 - **Database (`src/db/`)**: Drizzle ORM schema matching `architecture.md`, initial SQL migrations (`0001_init.sql`), and idempotent Totway first-run seeder (`0002_seed_totway.sql`).
-- **Authentication & Security (`src/middleware/auth.ts`, `src/routes/auth.ts`)**:
-  - Single-admin `PBKDF2-SHA256` (100,000 iterations, random 16-byte salt) password verification using WebCrypto.
-  - Cryptographic session token stored hashed in D1 `sessions`, issued via `HttpOnly`, `SameSite=Lax`, `Secure` cookie.
+- **Authentication, Roles & Security (`src/middleware/auth.ts`, `src/middleware/rbac.ts`, `src/routes/auth.ts`, `src/routes/staff.ts`)**:
+  - Multi-role `PBKDF2-SHA256` (100,000 iterations, random 16-byte salt) password verification using WebCrypto for both `admins` and active `staff_users`.
+  - Cryptographic session token stored hashed in D1 `sessions` with explicit `role` (`'admin' | 'staff'`) and `staff_id` claims, issued via `HttpOnly`, `SameSite=Lax`, `Secure` cookie.
+  - Inactive or deleted staff accounts are rejected immediately on login and invalidated on every authenticated API request.
   - Login brute-force rate limiter (per-IP / email cooldown) + `POST /api/auth/change-password` + `POST /api/auth/logout-all`.
-  - Global auth guard ensuring **zero public routes** exist beyond `/api/auth/login` and `/api/health`.
+  - Global auth + RBAC middleware ensuring **zero public routes** exist beyond `/api/auth/login` and `/api/health`, with strict per-route role and resource-ownership enforcement:
+    - **Admin-only (`403` for Staff):** `/api/dashboard/*`, `/api/customers` (full directory & mutations), `/api/packages/*` (write), `/api/offers/*` (write), `/api/payments/*` (later payments & delete), `/api/invoices` (list all), `/api/reports/excel`, `/api/settings/*`, `/api/staff/*`, `/api/whatsapp/qr`, `/api/whatsapp/disconnect`, `/api/whatsapp/templates` (write), and all `DELETE` endpoints.
+    - **Staff-permitted (server-verified ownership + field whitelisting):**
+      - `GET /api/customers/lookup`, `GET /api/packages?active=1`, `GET /api/offers?active=1` (read-only wizard lookups).
+      - `GET /api/bookings` (filtered by `WHERE created_by_id = session.staff_id`), `POST /api/bookings` (server stamps `created_by_id` and `created_by_name`), `PATCH /api/bookings/:id` (verifies `booking.created_by_id === session.staff_id`, whitelists only `shootDate`, `shootTime`, `status !== 'cancelled'`, `babyName`, `babyPhotoUrl`, `notes`, `driveFolderUrl`).
+      - `GET /api/invoices/:id/pdf` (verifies booking ownership for staff).
+      - `GET /api/hospitals` (full directory + shoot counts/revenue), `POST /api/hospitals` (server stamps creator), `PATCH /api/hospitals/:id` (verifies `hospital.created_by_id === session.staff_id`).
+      - `GET /api/whatsapp/status` (read-only), `GET /api/whatsapp/logs` (filtered by `created_by_id = session.staff_id`), `POST /api/whatsapp/preview` & `POST /api/whatsapp/send` (verifies booking ownership and stamps creator).
 - **Private R2 Image-Only Proxy (`src/routes/media.ts`)**:
   - `POST /api/media/upload` — Validates MIME (`image/jpeg`, `image/png`, `image/webp` ONLY — explicitly rejects PDFs and arbitrary files!), size limit (`<= 5MB`), stores under `baby-photos/`, `logos/`, or `packages/`.
   - `GET /api/media/:folder/:filename` — Streams private R2 image only to authenticated Admin sessions with private cache headers.
@@ -137,7 +168,7 @@ Built against a clean `DataRepository` interface (`src/services/repository.ts`) 
   - `/api/settings` — Read/update all 10 settings categories + WhatsApp templates.
 - **Dynamic On-the-Fly PDF Generator (`src/services/pdf-generator.ts`)**:
   - Uses `pdf-lib` inside Cloudflare Workers (zero browser/Chromium dependency!).
-  - Embeds studio logo fetched from R2 (or bundled Totway default), invoice header & number, business GSTIN/address, customer & hospital details, package & included services, itemized original price, discount/coupon, CGST+SGST or IGST lines (omitted cleanly when GST disabled), grand total, advance paid, subsequent payments summary, remaining balance due, payment instructions, and an **optional embedded UPI QR code** (generated cleanly in pure JS for the balance amount!).
+  - Embeds studio logo fetched from R2 (or bundled Totway default), invoice header & number, business GSTIN/address, customer & hospital details, package & included services, itemized original price, discount/coupon, CGST+SGST or IGST lines (omitted cleanly when GST disabled), grand total, advance paid, subsequent payments summary, remaining balance due, and clean payment instructions (without Scan-to-Pay QR or full bank A/C & IFSC details).
   - **Hard guarantee:** Never reads or prints `driveFolderUrl`.
 
 #### [NEW] `apps/whatsapp-bridge` & Worker WhatsApp Adapter (`whatsapp-bridge-engineer`)

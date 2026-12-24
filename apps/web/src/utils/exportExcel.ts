@@ -321,6 +321,7 @@ export function buildStudioExcelDatasets(
       'Balance Due (INR)': isCancelled ? 0 : paiseToRupees(b.balanceDuePaise),
       'Payment Status': isCancelled ? 'Cancelled' : PAYMENT_STATUS_META[b.paymentStatus].label,
       'Booking Status': BOOKING_STATUS_META[b.status].label,
+      'Created By': b.createdByName || 'Admin',
       'External Backup Drive Link (Private)':
         b.driveFolderUrl?.trim() || cust?.driveFolderUrl?.trim() || '',
       Notes: b.notes ?? '',
@@ -376,6 +377,7 @@ export function buildStudioExcelDatasets(
         'Total Billed (INR)': paiseToRupees(billed),
         'Collected (INR)': paiseToRupees(collected),
         'Latest Shoot Date': latestDate,
+        'Created By': h.createdByName || 'Admin',
       };
     })
     .filter(

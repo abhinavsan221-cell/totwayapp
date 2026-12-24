@@ -1,5 +1,7 @@
 import {
   calculateBookingPricing,
+  createDemoTotwayState,
+  DEFAULT_DEMO_STAFF,
   derivePaymentStatus,
   paiseToRupees,
   validateOfferForBooking,
@@ -12,7 +14,19 @@ import {
   type Payment,
   type PaymentMethod,
   type PaymentType,
+  type SessionUser,
+  type StaffMember,
+  type UserRole,
 } from '@totway/shared';
+import {
+  allowedBookingPatch,
+  canDelete,
+  canEditBooking,
+  canEditHospital,
+  canRecordLaterPayment,
+  canSetStatus,
+  getActorIdentity,
+} from '../utils/permissions';
 
 export interface CreateBookingPayload {
   customerId?: string;
@@ -63,8 +77,227 @@ export interface MonthlyChartPoint {
   shoots: number;
 }
 
+export interface StaffActivitySummary {
+  bookingsCount: number;
+  hospitalsCount: number;
+  whatsappSentCount: number;
+}
+
 export function makeStudioId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * Migrates older cached localStorage state cleanly:
+ * - Upgrades Totway Photography -> Totway Studios and /assets/ -> ./assets/
+ * - Ensures `staff` array exists (seeds default demo staff only when absent on a populated demo)
+ * - Stamps default Admin attribution (`createdById: 'admin', createdByName: 'Admin'`)
+ *   on legacy hospitals, bookings, and WhatsApp logs missing attribution.
+ */
+export function migrateCachedStudioState(raw: DemoStoreState): DemoStoreState {
+  const replaceBrand = (val?: string) =>
+    val ? val.replace(/Totway Photography/gi, 'Totway Studios') : val;
+  const fixAssetPath = (val?: string) =>
+    val && val.startsWith('/assets/') ? `.${val}` : val;
+
+  const hasStaffKey = Array.isArray((raw as Partial<DemoStoreState>).staff);
+  const migratedStaff: StaffMember[] = hasStaffKey
+    ? raw.staff
+    : raw.bookings.length > 0
+      ? structuredClone(DEFAULT_DEMO_STAFF)
+      : [];
+
+  return {
+    ...raw,
+    staff: migratedStaff,
+    settings: {
+      ...raw.settings,
+      business: {
+        ...raw.settings.business,
+        name: replaceBrand(raw.settings.business.name) || 'Totway Studios',
+        logoLightUrl:
+          fixAssetPath(raw.settings.business.logoLightUrl) || './assets/totway-logo-dark.png',
+        logoDarkUrl:
+          fixAssetPath(raw.settings.business.logoDarkUrl) || './assets/totway-logo-light.png',
+        logoOriginalUrl:
+          fixAssetPath(raw.settings.business.logoOriginalUrl) || './assets/totway-logo.png',
+      },
+      invoice: {
+        ...raw.settings.invoice,
+        showUpiQr: false,
+        footerNote: replaceBrand(raw.settings.invoice.footerNote) || '',
+      },
+      payments: {
+        ...raw.settings.payments,
+        upiPayeeName: replaceBrand(raw.settings.payments.upiPayeeName) || 'Totway Studios',
+        bankDetails: '',
+        paymentInstructions: raw.settings.payments.paymentInstructions.includes('Scan the UPI QR')
+          ? 'Payments accepted via UPI, Cash, Bank Transfer, or Card. Kindly share your payment confirmation on WhatsApp.'
+          : raw.settings.payments.paymentInstructions,
+      },
+      security: {
+        ...raw.settings.security,
+        adminName: replaceBrand(raw.settings.security.adminName) || 'Totway Studios Admin',
+      },
+    },
+    hospitals: (raw.hospitals ?? []).map((h) => ({
+      ...h,
+      createdById: h.createdById || 'admin',
+      createdByName: h.createdByName || 'Admin',
+    })),
+    packages: (raw.packages ?? []).map((pkg) => ({
+      ...pkg,
+      description: replaceBrand(pkg.description) || pkg.description,
+    })),
+    bookings: (raw.bookings ?? []).map((b) => ({
+      ...b,
+      createdById: b.createdById || 'admin',
+      createdByName: b.createdByName || 'Admin',
+    })),
+    invoices: (raw.invoices ?? []).map((inv) => ({
+      ...inv,
+      snapshot: {
+        ...inv.snapshot,
+        businessName: replaceBrand(inv.snapshot.businessName) || 'Totway Studios',
+        businessLogoUrl: fixAssetPath(inv.snapshot.businessLogoUrl),
+        showUpiQr: false,
+        bankDetails: '',
+        paymentInstructions: inv.snapshot.paymentInstructions.includes('Scan the UPI QR')
+          ? 'Payments accepted via UPI, Cash, Bank Transfer, or Card. Kindly share your payment confirmation on WhatsApp.'
+          : inv.snapshot.paymentInstructions,
+        invoiceFooter: replaceBrand(inv.snapshot.invoiceFooter) || '',
+      },
+    })),
+    whatsappLogs: (raw.whatsappLogs ?? []).map((log) => ({
+      ...log,
+      messageBody: replaceBrand(log.messageBody) || log.messageBody,
+      createdById: log.createdById || 'admin',
+      createdByName: log.createdByName || 'Admin',
+    })),
+  };
+}
+
+/**
+ * Pure authentication helper supporting both Admin and active Staff logins.
+ */
+export function authenticateUser(
+  state: DemoStoreState,
+  email: string,
+  password: string,
+  role: UserRole = 'admin',
+  now: string = new Date().toISOString()
+): { ok: true; user: SessionUser } | { ok: false; error: string } {
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanPass = password.trim();
+
+  if (!cleanEmail || !cleanPass) {
+    return {
+      ok: false,
+      error: `Please enter both ${role === 'staff' ? 'staff' : 'admin'} email and password.`,
+    };
+  }
+
+  if (role === 'staff') {
+    const member = state.staff.find((s) => s.email.trim().toLowerCase() === cleanEmail);
+    if (!member) {
+      return { ok: false, error: 'Invalid staff email or password.' };
+    }
+    if (!member.isActive) {
+      return {
+        ok: false,
+        error: 'This staff account has been disabled by Admin. Please contact your studio admin.',
+      };
+    }
+    if (member.password !== cleanPass) {
+      return { ok: false, error: 'Invalid staff email or password.' };
+    }
+    return {
+      ok: true,
+      user: {
+        id: member.id,
+        staffId: member.id,
+        email: member.email,
+        name: member.name,
+        role: 'staff',
+        lastLoginAt: now,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    user: {
+      id: 'admin-1',
+      email: cleanEmail,
+      name: state.settings.security.adminName || 'Totway Studios Admin',
+      role: 'admin',
+      lastLoginAt: now,
+    },
+  };
+}
+
+/**
+ * Pure hospital upsert with ownership guard:
+ * - Admin can create or edit any hospital
+ * - Staff can create hospitals (stamped with their identity) and edit ONLY hospitals they added
+ */
+export function applyUpsertHospital(
+  state: DemoStoreState,
+  input: Omit<Hospital, 'id' | 'createdAt' | 'createdById' | 'createdByName'> & {
+    id?: string;
+    createdById?: string;
+    createdByName?: string;
+  },
+  actorUser?: SessionUser | null,
+  now: string = new Date().toISOString(),
+  idFactory: (prefix: string) => string = makeStudioId
+): { state: DemoStoreState; hospital: Hospital | null; isNew: boolean; error?: string } {
+  const actor = getActorIdentity(actorUser);
+
+  if (input.id) {
+    const existing = state.hospitals.find((h) => h.id === input.id);
+    if (existing && actorUser && !canEditHospital(actorUser, existing)) {
+      return {
+        state,
+        hospital: null,
+        isNew: false,
+        error: 'You can only edit hospitals you added yourself.',
+      };
+    }
+    const saved: Hospital = {
+      ...(existing ?? {
+        id: input.id,
+        createdAt: now,
+        createdById: input.createdById ?? actor.id,
+        createdByName: input.createdByName ?? actor.name,
+      }),
+      ...input,
+      id: input.id,
+      createdById: existing?.createdById ?? input.createdById ?? actor.id,
+      createdByName: existing?.createdByName ?? input.createdByName ?? actor.name,
+    };
+    const nextHospitals = existing
+      ? state.hospitals.map((h) => (h.id === saved.id ? saved : h))
+      : [saved, ...state.hospitals];
+    return {
+      state: { ...state, hospitals: nextHospitals },
+      hospital: saved,
+      isNew: !existing,
+    };
+  }
+
+  const saved: Hospital = {
+    ...input,
+    id: idFactory('hosp'),
+    createdById: input.createdById ?? actor.id,
+    createdByName: input.createdByName ?? actor.name,
+    createdAt: now,
+  };
+  return {
+    state: { ...state, hospitals: [saved, ...state.hospitals] },
+    hospital: saved,
+    isNew: true,
+  };
 }
 
 /**
@@ -114,6 +347,7 @@ export function applyUpsertCustomer(
 
 /**
  * Pure booking + immutable invoice snapshot creation:
+ * - Stamps createdById & createdByName from active actor (Admin or Staff)
  * - Clamps negative/non-finite advance payments to 0
  * - Rejects negative/non-finite custom price overrides (falls back cleanly to package offer price)
  * - Clamps balanceDuePaise at 0 and sets paymentStatus = 'paid' when advance >= finalAmount
@@ -124,9 +358,11 @@ export function applyCreateBooking(
   state: DemoStoreState,
   payload: CreateBookingPayload,
   now: string = new Date().toISOString(),
-  idFactory: (prefix: string) => string = makeStudioId
+  idFactory: (prefix: string) => string = makeStudioId,
+  actorUser?: SessionUser | null
 ): { state: DemoStoreState; booking: Booking; invoice: Invoice } {
   const { settings } = state;
+  const actor = getActorIdentity(actorUser);
 
   // Resolve or create hospital
   let hospital = state.hospitals.find((h) => h.id === payload.hospitalId);
@@ -140,6 +376,8 @@ export function applyCreateBooking(
       contactPerson: payload.newHospital.contactPerson?.trim(),
       contactPhone: payload.newHospital.contactPhone?.trim(),
       isActive: true,
+      createdById: actor.id,
+      createdByName: actor.name,
       createdAt: now,
     };
     hospital = createdHospital;
@@ -151,6 +389,8 @@ export function applyCreateBooking(
       address: settings.business.address,
       areaCity: 'Local',
       isActive: true,
+      createdById: actor.id,
+      createdByName: actor.name,
       createdAt: now,
     };
     hospital = createdHospital;
@@ -252,6 +492,8 @@ export function applyCreateBooking(
     balanceDuePaise: pricing.balanceDuePaise,
     paymentStatus: pricing.paymentStatus,
     notes: payload.notes?.trim() || undefined,
+    createdById: actor.id,
+    createdByName: actor.name,
     createdAt: now,
     updatedAt: now,
   };
@@ -377,21 +619,33 @@ export function applyCreateBooking(
 }
 
 /**
- * Pure booking update: keeps shootDate, shootTime, and babyName synced onto
- * the corresponding invoice snapshot while preserving all financial totals
- * strictly immutable and never leaking driveFolderUrl onto the invoice.
+ * Pure booking update with role & ownership guard:
+ * - Staff can only update their own bookings, only whitelisted fields, and never Cancelled
+ * - Syncs shootDate, shootTime, and babyName onto invoice snapshot while keeping financials immutable
  */
 export function applyUpdateBooking(
   state: DemoStoreState,
   bookingId: string,
   patch: Partial<Booking>,
-  now: string = new Date().toISOString()
+  now: string = new Date().toISOString(),
+  actorUser?: SessionUser | null
 ): DemoStoreState {
+  const existing = state.bookings.find((b) => b.id === bookingId);
+  if (!existing) return state;
+  if (actorUser && !canEditBooking(actorUser, existing)) {
+    return state;
+  }
+
+  const safePatch = actorUser ? allowedBookingPatch(actorUser, patch) : patch;
+  if (Object.keys(safePatch).length === 0) {
+    return state;
+  }
+
   const hasSnapshotSyncField =
-    'shootDate' in patch || 'shootTime' in patch || 'babyName' in patch;
+    'shootDate' in safePatch || 'shootTime' in safePatch || 'babyName' in safePatch;
 
   const nextBookings = state.bookings.map((b) =>
-    b.id === bookingId ? { ...b, ...patch, updatedAt: now } : b
+    b.id === bookingId ? { ...b, ...safePatch, updatedAt: now } : b
   );
 
   const nextInvoices = hasSnapshotSyncField
@@ -402,10 +656,10 @@ export function applyUpdateBooking(
           snapshot: {
             ...inv.snapshot,
             shootDate:
-              patch.shootDate !== undefined ? patch.shootDate : inv.snapshot.shootDate,
+              safePatch.shootDate !== undefined ? safePatch.shootDate : inv.snapshot.shootDate,
             shootTime:
-              patch.shootTime !== undefined ? patch.shootTime : inv.snapshot.shootTime,
-            babyName: 'babyName' in patch ? patch.babyName : inv.snapshot.babyName,
+              safePatch.shootTime !== undefined ? safePatch.shootTime : inv.snapshot.shootTime,
+            babyName: 'babyName' in safePatch ? safePatch.babyName : inv.snapshot.babyName,
           },
           updatedAt: now,
         };
@@ -423,8 +677,14 @@ export function applyUpdateBookingStatus(
   state: DemoStoreState,
   bookingId: string,
   status: BookingStatus,
-  now: string = new Date().toISOString()
+  now: string = new Date().toISOString(),
+  actorUser?: SessionUser | null
 ): DemoStoreState {
+  const existing = state.bookings.find((b) => b.id === bookingId);
+  if (!existing) return state;
+  if (actorUser && (!canEditBooking(actorUser, existing) || !canSetStatus(actorUser, status))) {
+    return state;
+  }
   return {
     ...state,
     bookings: state.bookings.map((b) =>
@@ -434,9 +694,9 @@ export function applyUpdateBookingStatus(
 }
 
 /**
- * Pure payment recording: rejects cancelled bookings and non-positive/non-finite amounts;
- * recalculates integer-paise amountPaidPaise, clamps balanceDuePaise >= 0, and syncs
- * paymentStatus across both Booking and Invoice.
+ * Pure payment recording:
+ * - Strictly Admin-only for later payments (staff cannot record installments/final payments)
+ * - Rejects cancelled bookings and non-positive/non-finite amounts
  */
 export function applyRecordPayment(
   state: DemoStoreState,
@@ -450,8 +710,13 @@ export function applyRecordPayment(
     notes?: string;
   },
   now: string = new Date().toISOString(),
-  idFactory: (prefix: string) => string = makeStudioId
+  idFactory: (prefix: string) => string = makeStudioId,
+  actorUser?: SessionUser | null
 ): { state: DemoStoreState; payment: Payment | null } {
+  if (actorUser && !canRecordLaterPayment(actorUser)) {
+    return { state, payment: null };
+  }
+
   const booking = state.bookings.find((b) => b.id === input.bookingId);
   const invoice = state.invoices.find((i) => i.bookingId === input.bookingId);
   const safeAmount = Number.isFinite(input.amountPaise) ? Math.round(input.amountPaise) : 0;
@@ -515,8 +780,10 @@ export function applyRecordPayment(
 export function applyDeletePayment(
   state: DemoStoreState,
   paymentId: string,
-  now: string = new Date().toISOString()
+  now: string = new Date().toISOString(),
+  actorUser?: SessionUser | null
 ): DemoStoreState {
+  if (actorUser && !canDelete(actorUser)) return state;
   const target = state.payments.find((p) => p.id === paymentId);
   if (!target) return state;
 
@@ -561,10 +828,14 @@ export function applyDeletePayment(
 }
 
 /**
- * Removes hospital from active directory and clears dangling primaryHospitalId on customers.
- * Historical bookings & invoice snapshots remain intact without crashing.
+ * Removes hospital from active directory (Admin-only) and clears dangling primaryHospitalId on customers.
  */
-export function applyDeleteHospital(state: DemoStoreState, hospitalId: string): DemoStoreState {
+export function applyDeleteHospital(
+  state: DemoStoreState,
+  hospitalId: string,
+  actorUser?: SessionUser | null
+): DemoStoreState {
+  if (actorUser && !canDelete(actorUser)) return state;
   return {
     ...state,
     hospitals: state.hospitals.filter((h) => h.id !== hospitalId),
@@ -575,10 +846,14 @@ export function applyDeleteHospital(state: DemoStoreState, hospitalId: string): 
 }
 
 /**
- * Removes package from catalog and deactivates any package-specific offers bound exclusively to it.
- * Historical bookings & invoice snapshots remain intact without crashing.
+ * Removes package from catalog (Admin-only) and deactivates package-specific offers targeting it.
  */
-export function applyDeletePackage(state: DemoStoreState, packageId: string): DemoStoreState {
+export function applyDeletePackage(
+  state: DemoStoreState,
+  packageId: string,
+  actorUser?: SessionUser | null
+): DemoStoreState {
+  if (actorUser && !canDelete(actorUser)) return state;
   return {
     ...state,
     packages: state.packages.filter((p) => p.id !== packageId),
@@ -586,6 +861,157 @@ export function applyDeletePackage(state: DemoStoreState, packageId: string): De
       o.applicablePackageId === packageId ? { ...o, isActive: false } : o
     ),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Staff Account Management (Admin-Only)                                       */
+/* -------------------------------------------------------------------------- */
+
+export function applyUpsertStaff(
+  state: DemoStoreState,
+  input: {
+    id?: string;
+    name: string;
+    email: string;
+    password?: string;
+    isActive?: boolean;
+  },
+  now: string = new Date().toISOString(),
+  idFactory: (prefix: string) => string = makeStudioId
+): { state: DemoStoreState; member: StaffMember | null; isNew: boolean; error?: string } {
+  const cleanName = input.name.trim();
+  const cleanEmail = input.email.trim().toLowerCase();
+
+  if (!cleanName) {
+    return { state, member: null, isNew: false, error: 'Please enter the staff member name.' };
+  }
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { state, member: null, isNew: false, error: 'Please enter a valid email address.' };
+  }
+
+  const duplicate = state.staff.find(
+    (s) => s.email.trim().toLowerCase() === cleanEmail && s.id !== input.id
+  );
+  if (duplicate) {
+    return {
+      state,
+      member: null,
+      isNew: false,
+      error: 'A staff account with this email already exists.',
+    };
+  }
+
+  if (input.id) {
+    const existing = state.staff.find((s) => s.id === input.id);
+    if (!existing) {
+      return { state, member: null, isNew: false, error: 'Staff member not found.' };
+    }
+    const nextPassword =
+      input.password && input.password.trim().length > 0
+        ? input.password.trim()
+        : existing.password;
+    const saved: StaffMember = {
+      ...existing,
+      name: cleanName,
+      email: cleanEmail,
+      password: nextPassword,
+      isActive: input.isActive ?? existing.isActive,
+    };
+    return {
+      state: {
+        ...state,
+        staff: state.staff.map((s) => (s.id === saved.id ? saved : s)),
+      },
+      member: saved,
+      isNew: false,
+    };
+  }
+
+  const cleanPassword = input.password?.trim() ?? '';
+  if (cleanPassword.length < 6) {
+    return {
+      state,
+      member: null,
+      isNew: true,
+      error: 'Please set a password of at least 6 characters.',
+    };
+  }
+
+  const saved: StaffMember = {
+    id: idFactory('staff'),
+    name: cleanName,
+    email: cleanEmail,
+    password: cleanPassword,
+    isActive: input.isActive ?? true,
+    createdAt: now,
+  };
+  return {
+    state: {
+      ...state,
+      staff: [...state.staff, saved],
+    },
+    member: saved,
+    isNew: true,
+  };
+}
+
+export function applyToggleStaffActive(
+  state: DemoStoreState,
+  staffId: string
+): DemoStoreState {
+  return {
+    ...state,
+    staff: state.staff.map((s) =>
+      s.id === staffId ? { ...s, isActive: !s.isActive } : s
+    ),
+  };
+}
+
+export function applyResetStaffPassword(
+  state: DemoStoreState,
+  staffId: string,
+  newPassword: string
+): { state: DemoStoreState; ok: boolean; error?: string } {
+  const clean = newPassword.trim();
+  if (clean.length < 6) {
+    return { state, ok: false, error: 'Password must be at least 6 characters.' };
+  }
+  if (!state.staff.some((s) => s.id === staffId)) {
+    return { state, ok: false, error: 'Staff account not found.' };
+  }
+  return {
+    ok: true,
+    state: {
+      ...state,
+      staff: state.staff.map((s) =>
+        s.id === staffId ? { ...s, password: clean } : s
+      ),
+    },
+  };
+}
+
+/**
+ * Removes a staff account while keeping all their historical bookings, hospitals,
+ * and WhatsApp logs preserved with their `createdByName` attribution intact.
+ */
+export function applyDeleteStaff(
+  state: DemoStoreState,
+  staffId: string
+): DemoStoreState {
+  return {
+    ...state,
+    staff: state.staff.filter((s) => s.id !== staffId),
+  };
+}
+
+export function computeStaffActivity(
+  state: DemoStoreState,
+  staffId: string
+): StaffActivitySummary {
+  const bookingsCount = state.bookings.filter((b) => b.createdById === staffId).length;
+  const hospitalsCount = state.hospitals.filter((h) => h.createdById === staffId).length;
+  const whatsappSentCount = state.whatsappLogs.filter((l) => l.createdById === staffId).length;
+  return { bookingsCount, hospitalsCount, whatsappSentCount };
 }
 
 /**
@@ -631,8 +1057,7 @@ export function computeInvoicesSummary(
 }
 
 /**
- * Computes 6-month Dashboard Monthly Revenue chart data cleanly from active bookings:
- * excludes cancelled bookings and avoids double counting payments.
+ * Computes 6-month Dashboard Monthly Revenue chart data cleanly from active bookings.
  */
 export function computeMonthlyRevenueSeries(
   bookings: Booking[],
@@ -703,3 +1128,5 @@ export function computeCustomerSummary(
     primaryHospital,
   };
 }
+
+export { createDemoTotwayState };

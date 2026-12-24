@@ -36,9 +36,16 @@ import {
   formatDateDisplay,
   getTodayISO,
 } from '../../utils/formatters';
+import {
+  canDelete,
+  canEditHospital,
+  canViewBooking,
+} from '../../utils/permissions';
 
 export const HospitalsPage: React.FC = () => {
   const {
+    currentUser,
+    isAdmin,
     state,
     upsertHospital,
     deleteHospital,
@@ -143,6 +150,7 @@ export const HospitalsPage: React.FC = () => {
   };
 
   const openEditModal = (hospital: Hospital) => {
+    if (!canEditHospital(currentUser, hospital)) return;
     setEditingHospital(hospital);
     setConfirmDelete(false);
     setName(hospital.name);
@@ -194,7 +202,11 @@ export const HospitalsPage: React.FC = () => {
       {/* Calm Page Header */}
       <PageHeader
         title="Hospitals"
-        subtitle="Track which hospitals you've shot at, shoot dates, and details — visible only to you."
+        subtitle={
+          isAdmin
+            ? "Track which hospitals you've shot at, shoot dates, and details."
+            : 'View saved hospitals, shoot counts & revenue, and add or edit hospitals you added.'
+        }
         actions={
           <Button onClick={openAddModal}>
             <Plus className="w-4 h-4" />
@@ -304,6 +316,11 @@ export const HospitalsPage: React.FC = () => {
                             {hospital.name}
                           </h2>
                           {!hospital.isActive && <Badge tone="neutral">Inactive</Badge>}
+                          {isAdmin && hospital.createdByName && (
+                            <Badge tone="neutral" className="text-[10px]">
+                              By {hospital.createdByName}
+                            </Badge>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--fg-muted)]">
@@ -378,14 +395,16 @@ export const HospitalsPage: React.FC = () => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => openEditModal(hospital)}
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            Edit
-                          </Button>
+                          {canEditHospital(currentUser, hospital) && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEditModal(hospital)}
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              Edit
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             onClick={() => openNewBookingModal({ hospitalId: hospital.id })}
@@ -435,7 +454,7 @@ export const HospitalsPage: React.FC = () => {
                                     {formatINR(shoot.finalAmountPaise)}
                                   </span>
                                   <Badge tone={stMeta.tone}>{stMeta.label}</Badge>
-                                  {inv && (
+                                  {inv && canViewBooking(currentUser, shoot) && (
                                     <Button
                                       variant="ghost"
                                       size="sm"
@@ -470,6 +489,7 @@ export const HospitalsPage: React.FC = () => {
           <div className="w-full flex flex-wrap items-center justify-between gap-2">
             <div>
               {editingHospital &&
+                canDelete(currentUser) &&
                 (confirmDelete ? (
                   <div className="inline-flex items-center gap-1.5">
                     <Button variant="danger" size="sm" onClick={handleDeleteCurrent}>

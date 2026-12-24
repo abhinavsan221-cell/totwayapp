@@ -44,6 +44,7 @@ import {
   getInitials,
   getTodayISO,
 } from '../../utils/formatters';
+import { STAFF_ALLOWED_BOOKING_STATUSES } from '../../utils/permissions';
 
 interface CreatedBookingSuccess {
   booking: Booking;
@@ -73,6 +74,7 @@ const SHORT_METHOD_LABELS: Record<PaymentMethod, string> = {
 
 export const BookingFormModal: React.FC = () => {
   const {
+    isStaff,
     state,
     bookingModalOpen,
     editingBookingId,
@@ -514,18 +516,25 @@ export const BookingFormModal: React.FC = () => {
       >
         <form id="edit-booking-form" onSubmit={handleSaveEditBooking} className="space-y-5">
           {/* Quiet Context Strip */}
-          <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="min-w-0">
-              <div className="font-semibold text-sm text-[var(--fg)]">
-                {editCustomer?.name || 'Customer'}
+          <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-1.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold text-sm text-[var(--fg)]">
+                  {editCustomer?.name || 'Customer'}
+                </div>
+                <div className="text-[var(--fg-muted)] mt-0.5">
+                  {editHospitalName} · {editPkgName}
+                </div>
               </div>
-              <div className="text-[var(--fg-muted)] mt-0.5">
-                {editHospitalName} · {editPkgName}
+              <div className="font-semibold text-sm text-[var(--fg)] tabular-nums">
+                {formatINR(editingBooking.finalAmountPaise)}
               </div>
             </div>
-            <div className="font-semibold text-sm text-[var(--fg)] tabular-nums">
-              {formatINR(editingBooking.finalAmountPaise)}
-            </div>
+            {isStaff && (
+              <div className="text-[11px] text-[var(--fg-subtle)] pt-1 border-t border-[var(--border-subtle)]">
+                Package, pricing, GST, additional payments &amp; cancelling are managed by Admin.
+              </div>
+            )}
           </div>
 
           {formError && (
@@ -544,16 +553,22 @@ export const BookingFormModal: React.FC = () => {
               />
             </Field>
             <Field label="Status" required>
-              <Select
-                value={editStatus}
-                onChange={(e) => setEditStatus(e.target.value as BookingStatus)}
-              >
-                {ALL_BOOKING_STATUSES.map((st) => (
-                  <option key={st} value={st}>
-                    {BOOKING_STATUS_META[st].label}
-                  </option>
-                ))}
-              </Select>
+              {isStaff && editingBooking.status === 'cancelled' ? (
+                <div className="h-11 md:h-10 px-3.5 rounded-[10px] bg-[var(--secondary)] border border-[var(--border)] flex items-center text-sm text-[var(--danger)] font-medium">
+                  Cancelled (Admin only)
+                </div>
+              ) : (
+                <Select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as BookingStatus)}
+                >
+                  {(isStaff ? STAFF_ALLOWED_BOOKING_STATUSES : ALL_BOOKING_STATUSES).map((st) => (
+                    <option key={st} value={st}>
+                      {BOOKING_STATUS_META[st].label}
+                    </option>
+                  ))}
+                </Select>
+              )}
             </Field>
           </div>
 

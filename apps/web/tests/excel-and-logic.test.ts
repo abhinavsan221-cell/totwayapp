@@ -42,6 +42,8 @@ function buildMultiYearTestState(): DemoStoreState {
     areaCity: 'Bengaluru',
     isActive: true,
     createdAt: '2025-01-01T08:00:00Z',
+    createdById: 'admin',
+    createdByName: 'Admin',
   };
   const hospB = {
     id: 'hosp-b',
@@ -50,6 +52,8 @@ function buildMultiYearTestState(): DemoStoreState {
     areaCity: 'Bengaluru',
     isActive: true,
     createdAt: '2025-01-01T08:00:00Z',
+    createdById: 'admin',
+    createdByName: 'Admin',
   };
   state = { ...state, hospitals: [hospA, hospB] };
 

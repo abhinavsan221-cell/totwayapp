@@ -22,6 +22,7 @@ import {
   Textarea,
 } from '../../components/ui/Primitives';
 import { getInitials } from '../../utils/formatters';
+import { canSendWhatsAppFor } from '../../utils/permissions';
 
 const MESSAGE_TYPE_LABELS: Record<WhatsAppEventKey, string> = {
   booking_confirmation: 'Booking Confirmation',
@@ -34,6 +35,8 @@ const MESSAGE_TYPE_LABELS: Record<WhatsAppEventKey, string> = {
 
 export const WhatsAppComposerModal: React.FC = () => {
   const {
+    currentUser,
+    isStaff,
     state,
     bridgeStatus,
     waComposerContext,
@@ -125,10 +128,11 @@ export const WhatsAppComposerModal: React.FC = () => {
 
   if (!waComposerContext || !customer) return null;
 
+  const canSendForBooking = canSendWhatsAppFor(currentUser, booking);
   const isDisconnected =
     state.settings.whatsapp.providerMode === 'baileys_bridge' &&
     bridgeStatus.state !== 'connected';
-  const canSend = driveLinkCheck.safe && messageBody.trim().length > 0;
+  const canSend = canSendForBooking && driveLinkCheck.safe && messageBody.trim().length > 0;
   const invoiceFileName = invoice ? `${invoice.invoiceNumber}.pdf` : null;
 
   const handleSend = () => {
@@ -288,10 +292,14 @@ export const WhatsAppComposerModal: React.FC = () => {
         )}
 
         {/* Quiet disconnection note if needed */}
-        {(isDisconnected || sendError) && (
+        {(isDisconnected || sendError || !canSendForBooking) && (
           <div className="rounded-xl px-3.5 py-2.5 bg-[var(--warning-bg)] border border-[var(--warning)]/25 text-xs text-[var(--warning)]">
-            {sendError ||
-              'WhatsApp is currently disconnected. You can reconnect it on the WhatsApp page, or tap Open in WhatsApp App below.'}
+            {!canSendForBooking
+              ? 'You can only send WhatsApp messages for your own bookings.'
+              : sendError ||
+                (isStaff
+                  ? 'WhatsApp is currently disconnected. Please ask Admin to reconnect, or tap Open in WhatsApp App below.'
+                  : 'WhatsApp is currently disconnected. You can reconnect it on the WhatsApp page, or tap Open in WhatsApp App below.')}
           </div>
         )}
       </div>

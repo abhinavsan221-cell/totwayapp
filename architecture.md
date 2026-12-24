@@ -1,6 +1,6 @@
-# Totway Photography — System Architecture
+# Totway Studios — System Architecture
 
-> **Core Principle:** One secure admin login, one studio workspace, zero public customer routes, zero PDF storage bloat on R2, strictly internal Google Drive links, and 100% no-code customization from Settings.
+> **Core Principle:** One authenticated studio workspace with **Admin** and **Staff** roles, zero public customer routes, zero PDF storage bloat on R2, strictly internal Google Drive links, and 100% no-code customization from Settings.
 
 ![Totway Photography Brand Logo](C:/Users/abhin/.gemini/antigravity/brain/343db112-1d21-44df-ae2a-a3236ba805b3/.user_uploaded/media_1798130063558_a635c618.png)
 
@@ -12,16 +12,16 @@ The platform runs on a **TypeScript Monorepo** deployed primarily on **Cloudflar
 
 ```mermaid
 flowchart TB
-    subgraph AdminDevices["Admin Devices (Strictly Private — Login Required)"]
-        Laptop["Laptop / Desktop Browser\n(Collapsible Sidebar + Full Tables)"]
-        Phone["Mobile Browser at Hospital\n(Bottom Nav + Quick FAB + Camera Upload)"]
+    subgraph AdminDevices["Authenticated Devices (Admin & Staff — Login Required)"]
+        Laptop["Laptop / Desktop Browser\n(Admin: Full Sidebar | Staff: 3-Section Workspace)"]
+        Phone["Mobile Browser at Hospital\n(Pinned Bottom Nav + Camera Upload + Zoom Lock)"]
     end
 
     subgraph CFEdge["Cloudflare Edge Platform"]
         Pages["Cloudflare Pages\n(React + Vite + Tailwind v4 SPA)"]
-        Worker["Cloudflare Workers API\n(Hono + Auth + Business Logic)"]
+        Worker["Cloudflare Workers API\n(Hono + Auth + Role/Ownership RBAC + Logic)"]
         PDFEngine["On-the-Fly PDF Engine\n(pdf-lib inside Worker — In-Memory Only)"]
-        D1[("Cloudflare D1 (SQLite)\nDrizzle ORM\nCustomers, Hospitals, Bookings,\nPackages, Offers, Invoices JSON,\nPayments, Settings, WA Logs")]
+        D1[("Cloudflare D1 (SQLite)\nDrizzle ORM\nAdmins, Staff Users, Sessions,\nCustomers, Hospitals, Bookings,\nPackages, Offers, Invoices JSON,\nPayments, Settings, WA Logs")]
         R2[("Cloudflare R2 (Private Bucket)\nIMAGES ONLY\nBaby Profile Photos,\nStudio Logo, Package Images\n(NO PDFs Stored)")]
         WAAdapter["Pluggable WhatsApp Provider Adapter\n(Manual Trigger Only)"]
     end
@@ -55,17 +55,42 @@ flowchart TB
 
 ---
 
-## 2. Strict Security & Privacy Boundaries
+## 2. Strict Security, RBAC & Privacy Boundaries
 
-Every architectural decision below enforces the exact privacy rules confirmed during planning:
+Every architectural decision below enforces the exact privacy and role-isolation rules confirmed during planning:
 
 > [!IMPORTANT]
-> **Five Non-Negotiable Privacy Invariants**
-> 1. **Zero Public Customer Routes:** The entire website requires Admin authentication. Unauthenticated visitors only see `/login`.
-> 2. **R2 Stores Images Only:** Baby profile photos, studio logo, and optional package images live in a private R2 bucket served strictly via authenticated Worker route `/api/media/:key`. **No invoice PDFs are ever persisted to R2.**
-> 3. **Dynamic On-the-Fly PDFs:** Immutable invoice snapshots (business info, GSTIN, customer, hospital, package, pricing, discount, CGST/SGST/IGST, payments, balance, UPI details) are stored in D1. `pdf-lib` generates the exact PDF in Worker memory whenever you view, download, or send/resend via WhatsApp.
-> 4. **Google Drive Links Are Strictly Admin-Only:** Stored only in D1 for the admin's internal gallery workflow (`Customers / Name - BK001 / Complete Photoshoot`). Hard-blocked at the code & type level from PDF generators and WhatsApp template interpolation.
-> 5. **Manual-Trigger-Only WhatsApp:** Messages and PDFs are auto-composed and previewed, but **never auto-dispatched in the background** — minimizing unofficial WhatsApp account restriction risk.
+> **Six Non-Negotiable Security & Privacy Invariants**
+> 1. **Zero Public Customer Routes:** The entire website requires Admin or active Staff authentication. Unauthenticated visitors only see `/login` (with an **Admin | Staff** toggle).
+> 2. **Strict Role & Ownership Enforcement (RBAC):**
+>    - **Frontend Demo Phase:** Single source of truth in `apps/web/src/utils/permissions.ts`, enforced in both UI and store mutations (`studioLogic.ts` + `StudioContext.tsx`). Disabled/removed staff are signed out automatically.
+>    - **Phase 3 Cloudflare Worker Backend:** Every session carries `role ('admin' | 'staff')` and `staff_id`. Every Worker route runs role + ownership middleware against D1 (rejecting unauthorized routes with `403`, filtering staff `GET /api/bookings` and `GET /api/whatsapp/logs` by `created_by_id = session.staff_id`, validating `created_by_id` on `PATCH /api/bookings/:id` and `PATCH /api/hospitals/:id`, whitelisting staff-editable booking fields, blocking `status = 'cancelled'`, and blocking all `DELETE` endpoints for staff).
+> 3. **R2 Stores Images Only:** Baby profile photos, studio logo, and optional package images live in a private R2 bucket served strictly via authenticated Worker route `/api/media/:key`. **No invoice PDFs are ever persisted to R2.**
+> 4. **Dynamic On-the-Fly PDFs:** Immutable invoice snapshots (business info, GSTIN, customer, hospital, package, pricing, discount, CGST/SGST/IGST, payments, balance, payment instructions — without Scan-to-Pay QR or bank A/C & IFSC details) are stored in D1. `pdf-lib` generates the exact PDF in Worker memory whenever viewed, downloaded, or sent/resent via WhatsApp.
+> 5. **Google Drive Links Are Strictly Studio-Only:** Stored only in D1 for the internal gallery workflow (`Customers / Name - BK001 / Complete Photoshoot`). Hard-blocked at the code & type level from PDF generators and WhatsApp template interpolation.
+> 6. **Manual-Trigger-Only WhatsApp:** Messages and PDFs are auto-composed and previewed, but **never auto-dispatched in the background** — minimizing unofficial WhatsApp account restriction risk. Staff can send only for their own bookings and see connection status view-only.
+
+### Phase 3 Worker API Route Guard Matrix
+
+| Route Group | Admin | Staff (Server-Enforced in Worker) |
+| :--- | :--- | :--- |
+| `POST /api/auth/login`, `/logout`, `GET /api/auth/me` | Full (`role='admin'`) | Active `staff_users` only (`role='staff'`, `staff_id`); inactive returns `403` |
+| `GET /api/dashboard/*`, `GET /api/reports/excel` | Full | `403 Forbidden` |
+| `GET/POST/PATCH/DELETE /api/staff/*`, `/api/settings/*` | Full | `403 Forbidden` |
+| `GET /api/customers` (directory), `POST/PATCH/DELETE /api/customers/*` | Full | `403 Forbidden` (wizard uses minimal `GET /api/customers/lookup` + inline booking creation) |
+| `GET /api/bookings` | All + optional `?createdBy=` filter | Scoped to `WHERE created_by_id = session.staff_id` |
+| `POST /api/bookings` | Full (stamps `admin`) | Full wizard (server stamps `session.staff_id`, `session.name`) |
+| `PATCH /api/bookings/:id` | Any booking, any allowed field | Own booking only (`created_by_id === session.staff_id`); whitelist `{shootDate, shootTime, status != 'cancelled', babyName, babyPhotoUrl, notes, driveFolderUrl}` |
+| `DELETE /api/*` (bookings, hospitals, customers, payments, packages, offers) | Full | `403 Forbidden` (Staff can never delete) |
+| `GET /api/invoices/:id/pdf` | Any invoice | Own bookings only (`booking.created_by_id === session.staff_id`) |
+| `POST/DELETE /api/payments/*` | Full | `403 Forbidden` (advance recorded atomically inside `POST /api/bookings`) |
+| `GET /api/hospitals` | Full list + counts + revenue | Full list + counts + revenue |
+| `POST /api/hospitals` | Full (stamps `admin`) | Allowed (server stamps `session.staff_id`, `session.name`) |
+| `PATCH /api/hospitals/:id` | Any hospital | Own hospital only (`created_by_id === session.staff_id`) |
+| `GET /api/whatsapp/status` | Full | Read-only status |
+| `GET /api/whatsapp/qr`, `POST /api/whatsapp/disconnect`, `PUT /api/whatsapp/templates/*` | Full | `403 Forbidden` |
+| `GET /api/whatsapp/logs` | All logs | Scoped to `WHERE created_by_id = session.staff_id` |
+| `POST /api/whatsapp/preview`, `POST /api/whatsapp/send` | Any booking | Own booking only (`booking.created_by_id === session.staff_id`), stamps creator |
 
 ```mermaid
 flowchart LR
@@ -146,9 +171,22 @@ erDiagram
         text updated_at
     }
 
+    staff_users {
+        text id PK
+        text email UK
+        text name
+        text password_hash
+        text password_salt
+        integer is_active
+        text created_at
+        text updated_at
+    }
+
     sessions {
         text id PK
+        text role
         text admin_id FK
+        text staff_id FK
         text token_hash UK
         text user_agent
         text ip_address
@@ -165,6 +203,8 @@ erDiagram
         text contact_phone
         text notes
         integer is_active
+        text created_by_id
+        text created_by_name
         text created_at
     }
 
@@ -244,6 +284,8 @@ erDiagram
         integer balance_due_paise
         text payment_status
         text notes
+        text created_by_id
+        text created_by_name
         text created_at
         text updated_at
     }
@@ -299,6 +341,8 @@ erDiagram
         text status
         text provider_message_id
         text error_message
+        text created_by_id
+        text created_by_name
         text sent_at
     }
 
@@ -309,7 +353,8 @@ erDiagram
         text updated_at
     }
 
-    admins ||--o{ sessions : "authenticates"
+    admins ||--o{ sessions : "authenticates_admin"
+    staff_users ||--o{ sessions : "authenticates_staff"
     hospitals ||--o{ customers : "primary_hospital"
     hospitals ||--o{ bookings : "shoot_location"
     customers ||--o{ bookings : "books"
@@ -331,7 +376,7 @@ erDiagram
 
 ## 5. Monorepo Project Structure
 
-Target workspace path: `C:\Users\abhin\.gemini\antigravity\scratch\totway-studio-manager`
+Target workspace path: `C:\Users\abhin\OneDrive\Desktop\baby`
 
 ```text
 totway-studio-manager/

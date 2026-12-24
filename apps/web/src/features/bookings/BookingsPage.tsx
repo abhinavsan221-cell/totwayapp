@@ -15,10 +15,16 @@ import {
   MessageCircle,
   Plus,
   Search,
+  User,
   X,
 } from 'lucide-react';
 import { formatINR, type Booking, type BookingStatus } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
+import {
+  canEditBooking,
+  canViewBooking,
+  STAFF_ALLOWED_BOOKING_STATUSES,
+} from '../../utils/permissions';
 import {
   Badge,
   Button,
@@ -64,6 +70,9 @@ function toISODate(year: number, monthIndex: number, day: number): string {
 export const BookingsPage: React.FC = () => {
   const {
     state,
+    currentUser,
+    isAdmin,
+    isStaff,
     setActiveNav,
     openNewBookingModal,
     openEditBookingModal,
@@ -77,6 +86,7 @@ export const BookingsPage: React.FC = () => {
 
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [filterTab, setFilterTab] = useState<BookingFilterTab>('all');
+  const [creatorFilter, setCreatorFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Booking Details Modal state
@@ -107,9 +117,36 @@ export const BookingsPage: React.FC = () => {
     [state.invoices]
   );
 
+  // Role-scoped bookings: Admin sees all; Staff sees only their own bookings
+  const roleScopedBookings = useMemo(
+    () => state.bookings.filter((b) => canViewBooking(currentUser, b)),
+    [state.bookings, currentUser]
+  );
+
+  // Admin creator filter options (Admin + active/disabled staff + any removed historical creators)
+  const creatorFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    map.set('admin', 'Admin');
+    for (const s of state.staff) {
+      map.set(s.id, s.name);
+    }
+    for (const b of state.bookings) {
+      const id = b.createdById || 'admin';
+      if (!map.has(id)) {
+        map.set(id, b.createdByName || 'Former Staff');
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [state.staff, state.bookings]);
+
+  const visibleBookings = useMemo(() => {
+    if (!isAdmin || creatorFilter === 'all') return roleScopedBookings;
+    return roleScopedBookings.filter((b) => (b.createdById || 'admin') === creatorFilter);
+  }, [roleScopedBookings, isAdmin, creatorFilter]);
+
   const selectedBooking = useMemo(
-    () => (selectedBookingId ? state.bookings.find((b) => b.id === selectedBookingId) ?? null : null),
-    [state.bookings, selectedBookingId]
+    () => (selectedBookingId ? roleScopedBookings.find((b) => b.id === selectedBookingId) ?? null : null),
+    [roleScopedBookings, selectedBookingId]
   );
 
   useEffect(() => {
@@ -121,24 +158,24 @@ export const BookingsPage: React.FC = () => {
 
   // Counts for the 5 clean filter pills
   const tabCounts = useMemo(() => {
-    const all = state.bookings.length;
-    const today = state.bookings.filter(
+    const all = visibleBookings.length;
+    const today = visibleBookings.filter(
       (b) => b.status !== 'cancelled' && b.shootDate === todayISO
     ).length;
-    const upcoming = state.bookings.filter(
+    const upcoming = visibleBookings.filter(
       (b) => b.status !== 'cancelled' && b.shootDate > todayISO
     ).length;
-    const completed = state.bookings.filter((b) => b.status === 'completed').length;
-    const pending = state.bookings.filter(
+    const completed = visibleBookings.filter((b) => b.status === 'completed').length;
+    const pending = visibleBookings.filter(
       (b) => b.status !== 'cancelled' && b.balanceDuePaise > 0
     ).length;
     return { all, today, upcoming, completed, pending };
-  }, [state.bookings, todayISO]);
+  }, [visibleBookings, todayISO]);
 
   // Filtered bookings for list view
   const filteredBookings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return state.bookings
+    return visibleBookings
       .filter((b) => {
         if (filterTab === 'today') {
           if (b.status === 'cancelled' || b.shootDate !== todayISO) return false;
@@ -160,7 +197,8 @@ export const BookingsPage: React.FC = () => {
           (cust?.whatsappNumber.toLowerCase().includes(q) ?? false) ||
           (b.babyName?.toLowerCase().includes(q) ?? false) ||
           (hosp?.name.toLowerCase().includes(q) ?? false) ||
-          (pkg?.name.toLowerCase().includes(q) ?? false)
+          (pkg?.name.toLowerCase().includes(q) ?? false) ||
+          (isAdmin && (b.createdByName?.toLowerCase().includes(q) ?? false))
         );
       })
       .sort((a, b) => {
@@ -168,19 +206,20 @@ export const BookingsPage: React.FC = () => {
         return compareTimeSlots(a.shootTime, b.shootTime);
       });
   }, [
-    state.bookings,
+    visibleBookings,
     filterTab,
     todayISO,
     searchQuery,
     customerMap,
     hospitalMap,
     packageMap,
+    isAdmin,
   ]);
 
   // Calendar bookings map
   const bookingsByDate = useMemo(() => {
     const map = new Map<string, Booking[]>();
-    for (const b of state.bookings) {
+    for (const b of visibleBookings) {
       if (b.status === 'cancelled') continue;
       const list = map.get(b.shootDate) ?? [];
       list.push(b);
@@ -193,7 +232,7 @@ export const BookingsPage: React.FC = () => {
       );
     }
     return map;
-  }, [state.bookings]);
+  }, [visibleBookings]);
 
   const calendarDays = useMemo(() => {
     const firstDayWeekday = new Date(calYear, calMonth, 1).getDay();
@@ -257,8 +296,12 @@ export const BookingsPage: React.FC = () => {
     <div className="space-y-6">
       {/* Clean Page Header */}
       <PageHeader
-        title="Bookings"
-        subtitle="Click any booking to view details, send WhatsApp updates, or open its invoice."
+        title={isStaff ? 'My Bookings' : 'Bookings'}
+        subtitle={
+          isStaff
+            ? 'Your shoots — create bookings, view invoices, and send WhatsApp updates.'
+            : 'Click any booking to view details, send WhatsApp updates, or open its invoice.'
+        }
         actions={
           <>
             <div className="inline-flex rounded-xl bg-[var(--card)] border border-[var(--border)] p-1">
@@ -327,24 +370,42 @@ export const BookingsPage: React.FC = () => {
               })}
             </div>
 
-            <div className="relative w-full md:w-72 shrink-0">
-              <Search className="w-4 h-4 text-[var(--fg-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search bookings..."
-                className="pl-10 pr-9"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 h-7 w-7 rounded-md flex items-center justify-center text-[var(--fg-muted)] hover:bg-[var(--secondary)] cursor-pointer"
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto shrink-0">
+              {isAdmin && (
+                <Select
+                  aria-label="Filter by creator"
+                  value={creatorFilter}
+                  onChange={(e) => setCreatorFilter(e.target.value)}
+                  className="sm:w-44"
                 >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                  <option value="all">Created by: All</option>
+                  {creatorFilterOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      By {opt.name}
+                    </option>
+                  ))}
+                </Select>
               )}
+
+              <div className="relative w-full sm:w-64 md:w-64 shrink-0">
+                <Search className="w-4 h-4 text-[var(--fg-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search bookings..."
+                  className="pl-10 pr-9"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 h-7 w-7 rounded-md flex items-center justify-center text-[var(--fg-muted)] hover:bg-[var(--secondary)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -417,8 +478,14 @@ export const BookingsPage: React.FC = () => {
                                       </span>
                                     )}
                                   </div>
-                                  <div className="text-xs text-[var(--fg-subtle)] tabular-nums mt-0.5">
-                                    {booking.bookingCode}
+                                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--fg-subtle)] tabular-nums mt-0.5">
+                                    <span>{booking.bookingCode}</span>
+                                    {isAdmin && booking.createdByName && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--secondary)] text-[10px] font-medium text-[var(--fg-muted)]">
+                                        <User className="w-2.5 h-2.5 text-[var(--primary)]" />
+                                        By {booking.createdByName}
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -502,9 +569,16 @@ export const BookingsPage: React.FC = () => {
                             <div className="font-medium text-sm text-[var(--fg)] truncate">
                               {customer?.name || 'Customer'}
                             </div>
-                            <div className="text-xs text-[var(--fg-muted)] truncate">
-                              {booking.babyName ? `${booking.babyName} · ` : ''}
-                              <span className="tabular-nums">{booking.bookingCode}</span>
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+                              <span className="truncate">
+                                {booking.babyName ? `${booking.babyName} · ` : ''}
+                                <span className="tabular-nums">{booking.bookingCode}</span>
+                              </span>
+                              {isAdmin && booking.createdByName && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--secondary)] text-[10px] font-medium text-[var(--fg-muted)]">
+                                  By {booking.createdByName}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -720,6 +794,10 @@ export const BookingsPage: React.FC = () => {
           selectedBooking
             ? `${selectedBooking.bookingCode}${
                 selectedBooking.babyName ? ` · ${selectedBooking.babyName}` : ''
+              }${
+                isAdmin && selectedBooking.createdByName
+                  ? ` · Created by ${selectedBooking.createdByName}`
+                  : ''
               }`
             : undefined
         }
@@ -748,22 +826,28 @@ export const BookingsPage: React.FC = () => {
 
                 {/* Status Selector */}
                 <div className="w-full sm:w-44 shrink-0">
-                  <Select
-                    aria-label="Booking status"
-                    value={selectedBooking.status}
-                    onChange={(e) =>
-                      updateBookingStatus(
-                        selectedBooking.id,
-                        e.target.value as BookingStatus
-                      )
-                    }
-                  >
-                    {STATUS_OPTIONS.map((st) => (
-                      <option key={st} value={st}>
-                        {BOOKING_STATUS_META[st].label}
-                      </option>
-                    ))}
-                  </Select>
+                  {isStaff && selectedBooking.status === 'cancelled' ? (
+                    <div className="flex sm:justify-end">
+                      <Badge tone="neutral">Cancelled</Badge>
+                    </div>
+                  ) : (
+                    <Select
+                      aria-label="Booking status"
+                      value={selectedBooking.status}
+                      onChange={(e) =>
+                        updateBookingStatus(
+                          selectedBooking.id,
+                          e.target.value as BookingStatus
+                        )
+                      }
+                    >
+                      {(isStaff ? STAFF_ALLOWED_BOOKING_STATUSES : STATUS_OPTIONS).map((st) => (
+                        <option key={st} value={st}>
+                          {BOOKING_STATUS_META[st].label}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                 </div>
               </div>
 
@@ -801,7 +885,11 @@ export const BookingsPage: React.FC = () => {
             </div>
 
             {/* Primary Actions */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div
+              className={`grid grid-cols-1 gap-2.5 ${
+                isAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+              }`}
+            >
               {detailInvoice && (
                 <Button
                   variant="secondary"
@@ -817,30 +905,34 @@ export const BookingsPage: React.FC = () => {
                 </Button>
               )}
 
-              <Button
-                variant="outline"
-                className="w-full"
-                onClick={() => {
-                  setSelectedBookingId(null);
-                  setActiveNav('payments');
-                }}
-              >
-                <CreditCard className="w-4 h-4" />
-                Go to Payments
-              </Button>
+              {isAdmin && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => {
+                    setSelectedBookingId(null);
+                    setActiveNav('payments');
+                  }}
+                >
+                  <CreditCard className="w-4 h-4" />
+                  Go to Payments
+                </Button>
+              )}
 
-              <Button
-                variant="outline"
-                className="w-full"
-                onClick={() => {
-                  const id = selectedBooking.id;
-                  setSelectedBookingId(null);
-                  openEditBookingModal(id);
-                }}
-              >
-                <Edit3 className="w-4 h-4" />
-                Edit Booking
-              </Button>
+              {canEditBooking(currentUser, selectedBooking) && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => {
+                    const id = selectedBooking.id;
+                    setSelectedBookingId(null);
+                    openEditBookingModal(id);
+                  }}
+                >
+                  <Edit3 className="w-4 h-4" />
+                  Edit Booking
+                </Button>
+              )}
             </div>
 
             {/* WhatsApp Messages */}
@@ -918,7 +1010,7 @@ export const BookingsPage: React.FC = () => {
                 </div>
                 <Badge tone="neutral" className="text-[10px]">
                   <Lock className="w-2.5 h-2.5" />
-                  Admin Only — Never Shared
+                  Studio Only — Never Shared
                 </Badge>
               </div>
 

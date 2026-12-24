@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ArrowRight, Eye, EyeOff, Moon, RotateCcw, Sun } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Moon, RotateCcw, Shield, Sun, Users } from 'lucide-react';
+import type { UserRole } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
 import { Button, Field, Input } from '../../components/ui/Primitives';
 
@@ -9,6 +10,7 @@ interface LoginPageProps {
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
   const { login, theme, toggleTheme, state } = useStudio();
+  const [role, setRole] = useState<UserRole>('admin');
   const [email, setEmail] = useState(
     state.settings.security.adminEmail || 'admin@totwaystudios.com'
   );
@@ -17,16 +19,36 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const activeStaffMembers = state.staff.filter((s) => s.isActive);
+
   const logoSrc =
     theme === 'dark'
       ? state.settings.business.logoDarkUrl || './assets/totway-logo-light.png'
       : state.settings.business.logoLightUrl || './assets/totway-logo-dark.png';
 
+  const handleSelectRole = (nextRole: UserRole) => {
+    setRole(nextRole);
+    setError(null);
+    if (nextRole === 'admin') {
+      setEmail(state.settings.security.adminEmail || 'admin@totwaystudios.com');
+      setPassword('totway2026');
+    } else {
+      const defaultStaff = activeStaffMembers[0] ?? state.staff[0];
+      if (defaultStaff) {
+        setEmail(defaultStaff.email);
+        setPassword(defaultStaff.password);
+      } else {
+        setEmail('');
+        setPassword('');
+      }
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
-    const res = login(email, password);
+    const res = login(email, password, role);
     setSubmitting(false);
     if (!res.ok) {
       setError(res.error || 'Please check your email and password and try again.');
@@ -61,7 +83,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
         className="pointer-events-none fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[560px] h-[560px] rounded-full bg-[radial-gradient(circle,var(--primary)_0%,transparent_70%)] opacity-[0.05]"
       />
 
-      <main className="relative z-10 w-full max-w-[400px] space-y-8">
+      <main className="relative z-10 w-full max-w-[420px] space-y-7">
         {/* Studio Brand */}
         <div className="text-center space-y-3">
           <img
@@ -74,62 +96,145 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
           </p>
         </div>
 
-        {/* Calm Sign-In Card */}
-        <div className="totway-card rounded-3xl p-7 sm:p-8 space-y-6">
-          <div className="space-y-1 text-center">
-            <h1 className="font-heading text-2xl text-[var(--fg)]">Studio Sign In</h1>
-            <p className="text-xs text-[var(--fg-muted)]">
-              Private workspace for {state.settings.business.name}
-            </p>
+        {/* Calm Sign-In Card with Admin | Staff Toggle */}
+        <div className="totway-card rounded-3xl p-6 sm:p-8 space-y-6">
+          {/* Role Switcher */}
+          <div
+            role="tablist"
+            aria-label="Sign in role"
+            className="grid grid-cols-2 p-1 rounded-full bg-[var(--secondary)] border border-[var(--border)]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={role === 'admin'}
+              onClick={() => handleSelectRole('admin')}
+              className={`h-10 rounded-full text-sm font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                role === 'admin'
+                  ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
+                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+              }`}
+            >
+              <Shield className="w-4 h-4 text-[var(--primary)]" />
+              Admin
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={role === 'staff'}
+              onClick={() => handleSelectRole('staff')}
+              className={`h-10 rounded-full text-sm font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                role === 'staff'
+                  ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
+                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+              }`}
+            >
+              <Users className="w-4 h-4 text-[var(--primary)]" />
+              Staff
+            </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <Field label="Email" required>
-              <Input
-                type="email"
-                autoComplete="username"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@totwaystudios.com"
-                required
-              />
-            </Field>
+          <div key={`login-role-${role}`} className="space-y-5 totway-tab-enter">
+            <div className="space-y-1 text-center">
+              <h1 className="font-heading text-2xl text-[var(--fg)]">
+                {role === 'admin' ? 'Studio Sign In' : 'Staff Sign In'}
+              </h1>
+              <p className="text-xs text-[var(--fg-muted)]">
+                {role === 'admin'
+                  ? `Full admin workspace for ${state.settings.business.name}`
+                  : `Add bookings, hospitals & send WhatsApp for ${state.settings.business.name}`}
+              </p>
+            </div>
 
-            <Field label="Password" required>
-              <div className="relative">
-                <Input
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
-                  className="pr-11"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--secondary)] transition-colors cursor-pointer"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </Field>
-
-            {error && (
-              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--danger-bg)] border border-[var(--danger)]/20 text-xs text-[var(--danger)]">
-                {error}
+            {role === 'staff' && state.staff.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] text-[var(--fg-subtle)] text-center">
+                  Quick fill staff account
+                </div>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  {state.staff.map((member) => {
+                    const selected =
+                      email.trim().toLowerCase() === member.email.trim().toLowerCase();
+                    return (
+                      <button
+                        key={member.id}
+                        type="button"
+                        onClick={() => {
+                          setEmail(member.email);
+                          setPassword(member.password);
+                          setError(null);
+                        }}
+                        className={`px-3 py-1 rounded-full text-xs border transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--primary)]/12 border-[var(--primary)] text-[var(--primary)] font-medium'
+                            : 'bg-[var(--secondary)]/70 border-[var(--border)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                        }`}
+                      >
+                        {member.name}
+                        {!member.isActive && ' (Disabled)'}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            <div className="pt-2">
-              <Button type="submit" size="lg" loading={submitting} className="w-full">
-                Sign In
-                <ArrowRight className="w-4 h-4" />
-              </Button>
-            </div>
-          </form>
+            {role === 'staff' && state.staff.length === 0 && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] text-xs text-[var(--fg-muted)] text-center">
+                No staff accounts have been created yet. Ask Admin to add you in Settings → Staff.
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <Field label={role === 'staff' ? 'Staff Email' : 'Email'} required>
+                <Input
+                  type="email"
+                  autoComplete="username"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={
+                    role === 'staff' ? 'staff@totwaystudios.com' : 'admin@totwaystudios.com'
+                  }
+                  required
+                />
+              </Field>
+
+              <Field label="Password" required>
+                <div className="relative">
+                  <Input
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter password"
+                    className="pr-11"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--secondary)] transition-colors cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </Field>
+
+              {error && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-[var(--danger-bg)] border border-[var(--danger)]/20 text-xs text-[var(--danger)]">
+                  {error}
+                </div>
+              )}
+
+              <div className="pt-2">
+                <Button type="submit" size="lg" loading={submitting} className="w-full">
+                  {role === 'admin' ? 'Sign In as Admin' : 'Sign In as Staff'}
+                  <ArrowRight className="w-4 h-4" />
+                </Button>
+              </div>
+            </form>
+          </div>
         </div>
 
         {/* Bottom Subtle Actions */}

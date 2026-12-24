@@ -33,12 +33,27 @@ export type WhatsAppEventKey =
   | 'gallery_ready'
   | 'payment_reminder';
 
+export type UserRole = 'admin' | 'staff';
+
 export interface AdminUser {
   id: string;
   email: string;
   name: string;
-  role: 'admin';
+  role: UserRole;
+  staffId?: string;
   lastLoginAt: string;
+}
+
+export type SessionUser = AdminUser;
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  email: string;
+  /** Plain text in local frontend demo only; Phase 3 backend uses PBKDF2-SHA256 hashing. */
+  password: string;
+  isActive: boolean;
+  createdAt: string;
 }
 
 export interface Hospital {
@@ -50,6 +65,8 @@ export interface Hospital {
   contactPhone?: string;
   notes?: string;
   isActive: boolean;
+  createdById: string;
+  createdByName: string;
   createdAt: string;
 }
 
@@ -134,6 +151,8 @@ export interface Booking {
   balanceDuePaise: number;
   paymentStatus: PaymentStatus;
   notes?: string;
+  createdById: string;
+  createdByName: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -244,6 +263,8 @@ export interface WhatsAppLog {
   status: 'sent' | 'opened_wa_me' | 'failed';
   providerMessageId?: string;
   errorMessage?: string;
+  createdById: string;
+  createdByName: string;
   sentAt: string;
 }
 

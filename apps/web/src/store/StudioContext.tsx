@@ -18,7 +18,10 @@ import {
   type Payment,
   type PaymentMethod,
   type PaymentType,
+  type SessionUser,
+  type StaffMember,
   type StudioPackage,
+  type UserRole,
   type WhatsAppBridgeStatus,
   type WhatsAppEventKey,
   type WhatsAppLog,
@@ -26,32 +29,41 @@ import {
 } from '@totway/shared';
 import { formatDateDisplay } from '../utils/formatters';
 import {
+  canAccessSection,
+  canDelete,
+  canEditBooking,
+  canManageStaff,
+  canManageWhatsAppConnection,
+  canRecordLaterPayment,
+  canSendWhatsAppFor,
+  canSetStatus,
+  canViewBooking,
+  getActorIdentity,
+  getDefaultSectionForUser,
+  type AppNavSection,
+} from '../utils/permissions';
+import {
   applyCreateBooking,
   applyDeleteHospital,
   applyDeletePackage,
   applyDeletePayment,
+  applyDeleteStaff,
   applyRecordPayment,
+  applyResetStaffPassword,
+  applyToggleStaffActive,
   applyUpdateBooking,
   applyUpdateBookingStatus,
   applyUpsertCustomer,
+  applyUpsertHospital,
+  applyUpsertStaff,
+  authenticateUser,
   makeStudioId,
+  migrateCachedStudioState,
   type CreateBookingPayload,
 } from './studioLogic';
 
 export type { CreateBookingPayload };
-
-export type NavSection =
-  | 'dashboard'
-  | 'bookings'
-  | 'customers'
-  | 'hospitals'
-  | 'packages'
-  | 'offers'
-  | 'invoices'
-  | 'payments'
-  | 'whatsapp'
-  | 'galleries'
-  | 'settings';
+export type NavSection = AppNavSection;
 
 export interface ToastItem {
   id: string;
@@ -61,7 +73,12 @@ export interface ToastItem {
 }
 
 export interface StudioContextValue {
-  admin: AdminUser | null;
+  /** Active signed-in session (Admin or Staff). Kept as `admin` for backward compatibility + aliased as `currentUser`. */
+  admin: SessionUser | null;
+  currentUser: SessionUser | null;
+  isAdmin: boolean;
+  isStaff: boolean;
+
   isDemoDataLoaded: boolean;
   theme: 'light' | 'dark';
   activeNav: NavSection;
@@ -101,15 +118,31 @@ export interface StudioContextValue {
   closeWhatsAppComposer: () => void;
 
   // Auth
-  login: (email: string, password: string) => { ok: boolean; error?: string };
+  login: (email: string, password: string, role?: UserRole) => { ok: boolean; error?: string };
   logout: () => void;
 
-  // Demo Dataset controls
+  // Demo Dataset controls (Admin only)
   loadDemoDataset: () => void;
   resetToCleanDefaults: () => void;
 
+  // Staff Management (Admin only)
+  upsertStaff: (input: {
+    id?: string;
+    name: string;
+    email: string;
+    password?: string;
+    isActive?: boolean;
+  }) => { ok: boolean; member?: StaffMember; error?: string };
+  toggleStaffActive: (staffId: string) => void;
+  resetStaffPassword: (staffId: string, newPassword: string) => { ok: boolean; error?: string };
+  deleteStaff: (staffId: string) => void;
+
   // Mutations (mirrors Phase-3 Cloudflare Worker REST API)
-  upsertHospital: (hospital: Omit<Hospital, 'id' | 'createdAt'> & { id?: string }) => Hospital;
+  upsertHospital: (
+    hospital: Omit<Hospital, 'id' | 'createdAt' | 'createdById' | 'createdByName'> & {
+      id?: string;
+    }
+  ) => Hospital | null;
   deleteHospital: (id: string) => void;
 
   upsertCustomer: (
@@ -171,83 +204,24 @@ const StudioContext = createContext<StudioContextValue | null>(null);
 
 const makeId = makeStudioId;
 
-function migrateCachedDemoState(raw: DemoStoreState): DemoStoreState {
-  const replaceBrand = (val?: string) =>
-    val ? val.replace(/Totway Photography/gi, 'Totway Studios') : val;
-  const fixAssetPath = (val?: string) =>
-    val && val.startsWith('/assets/') ? `.${val}` : val;
-  return {
-    ...raw,
-    settings: {
-      ...raw.settings,
-      business: {
-        ...raw.settings.business,
-        name: replaceBrand(raw.settings.business.name) || 'Totway Studios',
-        logoLightUrl:
-          fixAssetPath(raw.settings.business.logoLightUrl) || './assets/totway-logo-dark.png',
-        logoDarkUrl:
-          fixAssetPath(raw.settings.business.logoDarkUrl) || './assets/totway-logo-light.png',
-        logoOriginalUrl:
-          fixAssetPath(raw.settings.business.logoOriginalUrl) || './assets/totway-logo.png',
-      },
-      invoice: {
-        ...raw.settings.invoice,
-        showUpiQr: false,
-        footerNote: replaceBrand(raw.settings.invoice.footerNote) || '',
-      },
-      payments: {
-        ...raw.settings.payments,
-        upiPayeeName: replaceBrand(raw.settings.payments.upiPayeeName) || 'Totway Studios',
-        bankDetails: '',
-        paymentInstructions: raw.settings.payments.paymentInstructions.includes('Scan the UPI QR')
-          ? 'Payments accepted via UPI, Cash, Bank Transfer, or Card. Kindly share your payment confirmation on WhatsApp.'
-          : raw.settings.payments.paymentInstructions,
-      },
-      security: {
-        ...raw.settings.security,
-        adminName: replaceBrand(raw.settings.security.adminName) || 'Totway Studios Admin',
-      },
-    },
-    packages: raw.packages.map((pkg) => ({
-      ...pkg,
-      description: replaceBrand(pkg.description) || pkg.description,
-    })),
-    invoices: raw.invoices.map((inv) => ({
-      ...inv,
-      snapshot: {
-        ...inv.snapshot,
-        businessName: replaceBrand(inv.snapshot.businessName) || 'Totway Studios',
-        businessLogoUrl: fixAssetPath(inv.snapshot.businessLogoUrl),
-        showUpiQr: false,
-        bankDetails: '',
-        paymentInstructions: inv.snapshot.paymentInstructions.includes('Scan the UPI QR')
-          ? 'Payments accepted via UPI, Cash, Bank Transfer, or Card. Kindly share your payment confirmation on WhatsApp.'
-          : inv.snapshot.paymentInstructions,
-        invoiceFooter: replaceBrand(inv.snapshot.invoiceFooter) || '',
-      },
-    })),
-    whatsappLogs: raw.whatsappLogs.map((log) => ({
-      ...log,
-      messageBody: replaceBrand(log.messageBody) || log.messageBody,
-    })),
-  };
-}
-
 export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<DemoStoreState>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return migrateCachedDemoState(JSON.parse(saved) as DemoStoreState);
+      if (saved) return migrateCachedStudioState(JSON.parse(saved) as DemoStoreState);
     } catch {
       // Fallback to fresh demo seed
     }
     return createDemoTotwayState();
   });
 
-  const [admin, setAdmin] = useState<AdminUser | null>(() => {
+  const [currentUser, setCurrentUser] = useState<SessionUser | null>(() => {
     try {
       const saved = localStorage.getItem(AUTH_KEY);
-      if (saved) return JSON.parse(saved) as AdminUser;
+      if (saved) {
+        const parsed = JSON.parse(saved) as SessionUser;
+        return { ...parsed, role: parsed.role === 'staff' ? 'staff' : 'admin' };
+      }
     } catch {
       // ignore
     }
@@ -264,7 +238,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return 'light';
   });
 
-  const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [activeNavState, setActiveNavState] = useState<NavSection>(() =>
+    getDefaultSectionForUser(currentUser)
+  );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
@@ -288,6 +264,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pushName: 'Totway Studios',
     lastCheckedAt: new Date().toISOString(),
   });
+
+  const isAdmin = currentUser?.role === 'admin';
+  const isStaff = currentUser?.role === 'staff';
 
   useEffect(() => {
     try {
@@ -326,6 +305,43 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  // Auto sign-out if a currently logged-in staff account gets disabled or removed
+  useEffect(() => {
+    if (!currentUser || currentUser.role !== 'staff') return;
+    const member = state.staff.find((s) => s.id === (currentUser.staffId || currentUser.id));
+    if (!member || !member.isActive) {
+      setCurrentUser(null);
+      try {
+        localStorage.removeItem(AUTH_KEY);
+      } catch {
+        // ignore
+      }
+      notify(
+        'Session ended',
+        'Your staff account is no longer active. Please contact Admin.',
+        'warning'
+      );
+    }
+  }, [currentUser, state.staff, notify]);
+
+  // Clamp activeNav whenever user changes (e.g., staff can only visit Bookings, Hospitals, WhatsApp)
+  const setActiveNav = useCallback(
+    (nav: NavSection) => {
+      if (currentUser && !canAccessSection(currentUser, nav)) {
+        setActiveNavState(getDefaultSectionForUser(currentUser));
+        return;
+      }
+      setActiveNavState(nav);
+    },
+    [currentUser]
+  );
+
+  useEffect(() => {
+    if (currentUser && !canAccessSection(currentUser, activeNavState)) {
+      setActiveNavState(getDefaultSectionForUser(currentUser));
+    }
+  }, [currentUser, activeNavState]);
+
   const setTheme = useCallback((next: 'light' | 'dark') => {
     setThemeState(next);
   }, []);
@@ -335,53 +351,60 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const login = useCallback(
-    (email: string, password: string) => {
-      const cleanEmail = email.trim().toLowerCase();
-      if (!cleanEmail || !password.trim()) {
-        return { ok: false, error: 'Please enter both admin email and password.' };
+    (email: string, password: string, role: UserRole = 'admin') => {
+      const result = authenticateUser(state, email, password, role);
+      if (!result.ok) {
+        return { ok: false, error: result.error };
       }
-      const user: AdminUser = {
-        id: 'admin-1',
-        email: cleanEmail,
-        name: state.settings.security.adminName || 'Totway Studios Admin',
-        role: 'admin',
-        lastLoginAt: new Date().toISOString(),
-      };
-      setAdmin(user);
+      setCurrentUser(result.user);
+      setActiveNavState(getDefaultSectionForUser(result.user));
       try {
-        localStorage.setItem(AUTH_KEY, JSON.stringify(user));
+        localStorage.setItem(AUTH_KEY, JSON.stringify(result.user));
       } catch {
         // ignore
       }
-      notify('Welcome back to Totway Studios', 'Signed into your private studio workspace.');
+      notify(
+        result.user.role === 'staff'
+          ? `Welcome, ${result.user.name}`
+          : 'Welcome back to Totway Studios',
+        result.user.role === 'staff'
+          ? 'Signed into your Staff workspace.'
+          : 'Signed into your private studio workspace.'
+      );
       return { ok: true };
     },
-    [notify, state.settings.security.adminName]
+    [notify, state]
   );
 
   const logout = useCallback(() => {
-    setAdmin(null);
+    const wasStaff = currentUser?.role === 'staff';
+    setCurrentUser(null);
+    setBookingModalOpen(false);
+    setPreviewInvoiceId(null);
+    setWaComposerContext(null);
     try {
       localStorage.removeItem(AUTH_KEY);
     } catch {
       // ignore
     }
-    notify('Signed out', 'Admin session closed securely.', 'info');
-  }, [notify]);
+    notify('Signed out', wasStaff ? 'Staff session closed.' : 'Admin session closed.', 'info');
+  }, [currentUser?.role, notify]);
 
   const loadDemoDataset = useCallback(() => {
+    if (!isAdmin) return;
     setState(createDemoTotwayState());
-    notify('Demo sample data loaded', 'Explore all charts, bookings, hospitals & invoices.', 'info');
-  }, [notify]);
+    notify('Sample data loaded', 'Restored sample bookings, hospitals, staff & invoices.', 'info');
+  }, [isAdmin, notify]);
 
   const resetToCleanDefaults = useCallback(() => {
+    if (!isAdmin) return;
     setState(createCleanTotwayState());
     notify(
-      'Reset to Clean Totway Defaults',
+      'Reset to Clean Defaults',
       'Kept your 6 starter packages, WhatsApp templates & studio settings.',
       'info'
     );
-  }, [notify]);
+  }, [isAdmin, notify]);
 
   const openNewBookingModal = useCallback(
     (preset?: { customerId?: string; hospitalId?: string; shootDate?: string }) => {
@@ -392,11 +415,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     []
   );
 
-  const openEditBookingModal = useCallback((bookingId: string) => {
-    setBookingModalPreset(null);
-    setEditingBookingId(bookingId);
-    setBookingModalOpen(true);
-  }, []);
+  const openEditBookingModal = useCallback(
+    (bookingId: string) => {
+      const target = state.bookings.find((b) => b.id === bookingId);
+      if (target && currentUser && !canEditBooking(currentUser, target)) {
+        notify('Access restricted', 'You can only edit your own bookings.', 'warning');
+        return;
+      }
+      setBookingModalPreset(null);
+      setEditingBookingId(bookingId);
+      setBookingModalOpen(true);
+    },
+    [currentUser, notify, state.bookings]
+  );
 
   const closeBookingModal = useCallback(() => {
     setBookingModalOpen(false);
@@ -404,9 +435,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBookingModalPreset(null);
   }, []);
 
-  const openInvoicePreview = useCallback((invoiceId: string) => {
-    setPreviewInvoiceId(invoiceId);
-  }, []);
+  const openInvoicePreview = useCallback(
+    (invoiceId: string) => {
+      if (currentUser?.role === 'staff') {
+        const inv = state.invoices.find((i) => i.id === invoiceId);
+        const booking = inv ? state.bookings.find((b) => b.id === inv.bookingId) : undefined;
+        if (!booking || !canViewBooking(currentUser, booking)) {
+          notify('Access restricted', 'You can only view invoices for your own bookings.', 'warning');
+          return;
+        }
+      }
+      setPreviewInvoiceId(invoiceId);
+    },
+    [currentUser, notify, state.bookings, state.invoices]
+  );
 
   const closeInvoicePreview = useCallback(() => {
     setPreviewInvoiceId(null);
@@ -414,54 +456,133 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const openWhatsAppComposer = useCallback(
     (ctx: { bookingId?: string; customerId: string; eventKey: WhatsAppEventKey }) => {
+      if (currentUser?.role === 'staff') {
+        const booking = ctx.bookingId
+          ? state.bookings.find((b) => b.id === ctx.bookingId)
+          : state.bookings.find(
+              (b) => b.customerId === ctx.customerId && canViewBooking(currentUser, b)
+            );
+        if (!canSendWhatsAppFor(currentUser, booking)) {
+          notify('Access restricted', 'You can only send messages for your own bookings.', 'warning');
+          return;
+        }
+        setWaComposerContext({ ...ctx, bookingId: booking?.id });
+        return;
+      }
       setWaComposerContext(ctx);
     },
-    []
+    [currentUser, notify, state.bookings]
   );
 
   const closeWhatsAppComposer = useCallback(() => {
     setWaComposerContext(null);
   }, []);
 
-  const upsertHospital = useCallback(
-    (input: Omit<Hospital, 'id' | 'createdAt'> & { id?: string }): Hospital => {
-      const now = new Date().toISOString();
-      let saved: Hospital;
-      if (input.id) {
-        const existing = state.hospitals.find((h) => h.id === input.id);
-        saved = {
-          ...(existing ?? { id: input.id, createdAt: now }),
-          ...input,
-          id: input.id,
-        };
-        setState((prev) => ({
-          ...prev,
-          hospitals: prev.hospitals.map((h) => (h.id === saved.id ? saved : h)),
-        }));
-        notify('Hospital updated', saved.name);
-      } else {
-        saved = { ...input, id: makeId('hosp'), createdAt: now };
-        setState((prev) => ({ ...prev, hospitals: [saved, ...prev.hospitals] }));
-        notify('Hospital added', `${saved.name} saved to Admin Directory.`);
+  // Staff Account Management (Admin only)
+  const upsertStaff = useCallback(
+    (input: {
+      id?: string;
+      name: string;
+      email: string;
+      password?: string;
+      isActive?: boolean;
+    }) => {
+      if (!canManageStaff(currentUser)) {
+        return { ok: false, error: 'Only Admin can manage staff accounts.' };
       }
-      return saved;
+      const now = new Date().toISOString();
+      const res = applyUpsertStaff(state, input, now, makeId);
+      if (!res.member) {
+        return { ok: false, error: res.error || 'Could not save staff account.' };
+      }
+      setState(res.state);
+      notify(res.isNew ? 'Staff account created' : 'Staff account updated', res.member.name);
+      return { ok: true, member: res.member };
     },
-    [notify, state.hospitals]
+    [currentUser, notify, state]
+  );
+
+  const toggleStaffActive = useCallback(
+    (staffId: string) => {
+      if (!canManageStaff(currentUser)) return;
+      const target = state.staff.find((s) => s.id === staffId);
+      if (!target) return;
+      setState((prev) => applyToggleStaffActive(prev, staffId));
+      notify(
+        target.isActive ? 'Staff account disabled' : 'Staff account enabled',
+        target.name,
+        'info'
+      );
+    },
+    [currentUser, notify, state.staff]
+  );
+
+  const resetStaffPassword = useCallback(
+    (staffId: string, newPassword: string) => {
+      if (!canManageStaff(currentUser)) {
+        return { ok: false, error: 'Only Admin can reset staff passwords.' };
+      }
+      const res = applyResetStaffPassword(state, staffId, newPassword);
+      if (!res.ok) return { ok: false, error: res.error };
+      setState(res.state);
+      notify('Staff password updated');
+      return { ok: true };
+    },
+    [currentUser, notify, state]
+  );
+
+  const deleteStaff = useCallback(
+    (staffId: string) => {
+      if (!canManageStaff(currentUser)) return;
+      const target = state.staff.find((s) => s.id === staffId);
+      setState((prev) => applyDeleteStaff(prev, staffId));
+      notify(
+        'Staff account removed',
+        target ? `${target.name} removed. Their past entries remain saved.` : undefined,
+        'info'
+      );
+    },
+    [currentUser, notify, state.staff]
+  );
+
+  const upsertHospital = useCallback(
+    (
+      input: Omit<Hospital, 'id' | 'createdAt' | 'createdById' | 'createdByName'> & {
+        id?: string;
+      }
+    ): Hospital | null => {
+      const now = new Date().toISOString();
+      const res = applyUpsertHospital(state, input, currentUser, now, makeId);
+      if (!res.hospital) {
+        notify('Cannot edit hospital', res.error || 'Permission denied.', 'warning');
+        return null;
+      }
+      setState(res.state);
+      notify(res.isNew ? 'Hospital added' : 'Hospital updated', res.hospital.name);
+      return res.hospital;
+    },
+    [currentUser, notify, state]
   );
 
   const deleteHospital = useCallback(
     (id: string) => {
-      setState((prev) => applyDeleteHospital(prev, id));
+      if (!canDelete(currentUser)) {
+        notify('Admin only', 'Staff members cannot delete hospitals.', 'warning');
+        return;
+      }
+      setState((prev) => applyDeleteHospital(prev, id, currentUser));
       notify('Hospital removed', undefined, 'info');
     },
-    [notify]
+    [currentUser, notify]
   );
 
   const upsertCustomer = useCallback(
     (input: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }): Customer => {
       const now = new Date().toISOString();
       const result = applyUpsertCustomer(state, input, now, makeId);
-      setState((prev) => applyUpsertCustomer(prev, { ...input, id: result.customer.id }, now, makeId).state);
+      setState((prev) =>
+        applyUpsertCustomer(prev, { ...input, id: result.customer.id }, now, makeId).state
+      );
       notify(result.isNew ? 'Customer added' : 'Customer profile updated', result.customer.name);
       return result.customer;
     },
@@ -470,6 +591,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateCustomerDriveLink = useCallback(
     (customerId: string, driveFolderUrl: string, bookingId?: string) => {
+      if (currentUser?.role === 'staff') {
+        const booking = bookingId
+          ? state.bookings.find((b) => b.id === bookingId)
+          : state.bookings.find(
+              (b) => b.customerId === customerId && canEditBooking(currentUser, b)
+            );
+        if (!booking || !canEditBooking(currentUser, booking)) {
+          notify('Access restricted', 'You can only update Drive links on your own bookings.', 'warning');
+          return;
+        }
+      }
       const now = new Date().toISOString();
       setState((prev) => ({
         ...prev,
@@ -482,12 +614,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             )
           : prev.bookings,
       }));
-      notify(
-        'Internal Drive link saved',
-        'Strictly admin-only — hidden from client invoices and WhatsApp.'
-      );
+      notify('Drive link saved', 'Kept private — never printed on invoices or WhatsApp.');
     },
-    [notify]
+    [currentUser, notify, state.bookings]
   );
 
   const upsertPackage = useCallback(
@@ -504,27 +633,32 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           id: input.id,
           updatedAt: now,
         };
-        setState((prev) => ({
-          ...prev,
-          packages: prev.packages.map((p) => (p.id === saved.id ? saved : p)),
-        }));
-        notify('Package updated', `${saved.name} changes are live immediately.`);
+        if (isAdmin) {
+          setState((prev) => ({
+            ...prev,
+            packages: prev.packages.map((p) => (p.id === saved.id ? saved : p)),
+          }));
+          notify('Package updated', `${saved.name} changes are live immediately.`);
+        }
       } else {
         saved = { ...input, id: makeId('pkg'), createdAt: now, updatedAt: now };
-        setState((prev) => ({ ...prev, packages: [...prev.packages, saved] }));
-        notify('Package created', saved.name);
+        if (isAdmin) {
+          setState((prev) => ({ ...prev, packages: [...prev.packages, saved] }));
+          notify('Package created', saved.name);
+        }
       }
       return saved;
     },
-    [notify, state.packages]
+    [isAdmin, notify, state.packages]
   );
 
   const deletePackage = useCallback(
     (id: string) => {
-      setState((prev) => applyDeletePackage(prev, id));
+      if (!canDelete(currentUser)) return;
+      setState((prev) => applyDeletePackage(prev, id, currentUser));
       notify('Package deleted', undefined, 'info');
     },
-    [notify]
+    [currentUser, notify]
   );
 
   const upsertOffer = useCallback(
@@ -544,27 +678,32 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           id: input.id,
           currentUses: input.currentUses ?? existing?.currentUses ?? 0,
         };
-        setState((prev) => ({
-          ...prev,
-          offers: prev.offers.map((o) => (o.id === saved.id ? saved : o)),
-        }));
-        notify('Offer updated', saved.title);
+        if (isAdmin) {
+          setState((prev) => ({
+            ...prev,
+            offers: prev.offers.map((o) => (o.id === saved.id ? saved : o)),
+          }));
+          notify('Offer updated', saved.title);
+        }
       } else {
         saved = { ...input, id: makeId('off'), currentUses: 0, createdAt: now };
-        setState((prev) => ({ ...prev, offers: [saved, ...prev.offers] }));
-        notify('Offer created', saved.title);
+        if (isAdmin) {
+          setState((prev) => ({ ...prev, offers: [saved, ...prev.offers] }));
+          notify('Offer created', saved.title);
+        }
       }
       return saved;
     },
-    [notify, state.offers]
+    [isAdmin, notify, state.offers]
   );
 
   const deleteOffer = useCallback(
     (id: string) => {
+      if (!canDelete(currentUser)) return;
       setState((prev) => ({ ...prev, offers: prev.offers.filter((o) => o.id !== id) }));
       notify('Offer removed', undefined, 'info');
     },
-    [notify]
+    [currentUser, notify]
   );
 
   const findSlotConflicts = useCallback(
@@ -583,7 +722,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const createBooking = useCallback(
     (payload: CreateBookingPayload): { booking: Booking; invoice: Invoice } => {
       const now = new Date().toISOString();
-      const { state: nextState, booking, invoice } = applyCreateBooking(state, payload, now, makeId);
+      const { state: nextState, booking, invoice } = applyCreateBooking(
+        state,
+        payload,
+        now,
+        makeId,
+        currentUser
+      );
       setState(nextState);
       notify(
         `Booking ${booking.bookingCode} created`,
@@ -591,25 +736,45 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       return { booking, invoice };
     },
-    [notify, state]
+    [currentUser, notify, state]
   );
 
   const updateBooking = useCallback(
     (bookingId: string, patch: Partial<Booking>) => {
+      const target = state.bookings.find((b) => b.id === bookingId);
+      if (target && currentUser && !canEditBooking(currentUser, target)) {
+        notify('Access restricted', 'You can only edit your own bookings.', 'warning');
+        return;
+      }
       const now = new Date().toISOString();
-      setState((prev) => applyUpdateBooking(prev, bookingId, patch, now));
+      setState((prev) => applyUpdateBooking(prev, bookingId, patch, now, currentUser));
       notify('Booking updated');
     },
-    [notify]
+    [currentUser, notify, state.bookings]
   );
 
   const updateBookingStatus = useCallback(
     (bookingId: string, status: BookingStatus) => {
+      const target = state.bookings.find((b) => b.id === bookingId);
+      if (
+        target &&
+        currentUser &&
+        (!canEditBooking(currentUser, target) || !canSetStatus(currentUser, status))
+      ) {
+        notify(
+          'Action restricted',
+          status === 'cancelled'
+            ? 'Only Admin can cancel bookings.'
+            : 'You can only update your own bookings.',
+          'warning'
+        );
+        return;
+      }
       const now = new Date().toISOString();
-      setState((prev) => applyUpdateBookingStatus(prev, bookingId, status, now));
+      setState((prev) => applyUpdateBookingStatus(prev, bookingId, status, now, currentUser));
       notify('Booking status updated', `Marked as ${status.replace('_', ' ')}.`, 'info');
     },
-    [notify]
+    [currentUser, notify, state.bookings]
   );
 
   const recordPayment = useCallback(
@@ -622,9 +787,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       paidAt?: string;
       notes?: string;
     }): Payment | null => {
+      if (!canRecordLaterPayment(currentUser)) {
+        notify('Admin only', 'Only Admin can record additional payments.', 'warning');
+        return null;
+      }
       const now = new Date().toISOString();
       const booking = state.bookings.find((b) => b.id === input.bookingId);
-      const { state: nextState, payment } = applyRecordPayment(state, input, now, makeId);
+      const { state: nextState, payment } = applyRecordPayment(
+        state,
+        input,
+        now,
+        makeId,
+        currentUser
+      );
       if (!payment || !booking) return null;
 
       setState(nextState);
@@ -634,21 +809,23 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       return payment;
     },
-    [notify, state]
+    [currentUser, notify, state]
   );
 
   const deletePayment = useCallback(
     (paymentId: string) => {
+      if (!canDelete(currentUser)) return;
       if (!state.payments.some((p) => p.id === paymentId)) return;
       const now = new Date().toISOString();
-      setState((prev) => applyDeletePayment(prev, paymentId, now));
+      setState((prev) => applyDeletePayment(prev, paymentId, now, currentUser));
       notify('Payment entry deleted', 'Booking and invoice balances recalculated.', 'info');
     },
-    [notify, state.payments]
+    [currentUser, notify, state.payments]
   );
 
   const updateTemplate = useCallback(
     (template: WhatsAppTemplate) => {
+      if (!isAdmin) return;
       const updated = { ...template, updatedAt: new Date().toISOString() };
       setState((prev) => ({
         ...prev,
@@ -656,7 +833,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
       notify('WhatsApp template saved', updated.title);
     },
-    [notify]
+    [isAdmin, notify]
   );
 
   const buildRenderedWhatsAppMessage = useCallback(
@@ -726,6 +903,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return { ok: false, error: 'Customer not found.' };
       }
 
+      if (currentUser && !canSendWhatsAppFor(currentUser, booking)) {
+        const msg = 'You can only send WhatsApp messages for your own bookings.';
+        notify('Access restricted', msg, 'warning');
+        return { ok: false, error: msg };
+      }
+
       // Hard Privacy Guard: block any internal Google Drive link from leaving the studio
       const guard = assertNoDriveLinkLeak(params.messageBody, [
         customer.driveFolderUrl,
@@ -733,22 +916,25 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         state.settings.storage.driveRootFolderUrl,
       ]);
       if (!guard.safe) {
-        notify('Blocked by Privacy Guard', guard.reason, 'danger');
+        notify('Blocked', guard.reason, 'danger');
         return { ok: false, error: guard.reason };
       }
 
       const mode = state.settings.whatsapp.providerMode;
       const now = new Date().toISOString();
+      const actor = getActorIdentity(currentUser);
 
       if (mode === 'baileys_bridge' && bridgeStatus.state !== 'connected') {
         notify(
-          'WhatsApp Bridge Disconnected',
-          'Scan QR in WhatsApp Hub or switch to 1-Click wa.me fallback.',
+          'WhatsApp Disconnected',
+          isAdmin
+            ? 'Scan QR in WhatsApp to reconnect, or open in WhatsApp App.'
+            : 'WhatsApp is currently disconnected. Please ask Admin to reconnect, or use Open in WhatsApp App.',
           'warning'
         );
         return {
           ok: false,
-          error: 'WhatsApp Web Bridge is not paired. Scan QR or use wa.me fallback.',
+          error: 'WhatsApp is currently disconnected.',
         };
       }
 
@@ -770,6 +956,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: mode === 'wa_me_fallback' ? 'opened_wa_me' : 'sent',
         providerMessageId:
           mode === 'wa_me_fallback' ? undefined : `DEMO_${Date.now().toString(36).toUpperCase()}`,
+        createdById: actor.id,
+        createdByName: actor.name,
         sentAt: now,
       };
 
@@ -780,60 +968,64 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (waMeUrl) {
         window.open(waMeUrl, '_blank', 'noopener,noreferrer');
-        notify('Opened in WhatsApp (wa.me)', `Pre-filled message ready for ${customer.name}.`, 'info');
+        notify('Opened in WhatsApp', `Message ready for ${customer.name}.`, 'info');
       } else {
         notify(
-          'WhatsApp message sent (Demo)',
+          'WhatsApp message sent',
           params.attachInvoicePdf && invoice
-            ? `Delivered to ${customer.name} with dynamic PDF ${invoice.invoiceNumber}.`
-            : `Delivered to ${customer.name} via ${
-                mode === 'baileys_bridge' ? 'Unofficial Baileys Bridge' : 'Meta Cloud API'
-              }.`
+            ? `Sent to ${customer.name} with Invoice ${invoice.invoiceNumber}.`
+            : `Sent to ${customer.name}.`
         );
       }
 
       return { ok: true, log, waMeUrl };
     },
-    [bridgeStatus.state, notify, state]
+    [bridgeStatus.state, currentUser, isAdmin, notify, state]
   );
 
   const simulateBridgePair = useCallback(() => {
+    if (!canManageWhatsAppConnection(currentUser)) return;
     setBridgeStatus({
       state: 'connected',
       connectedPhone: state.settings.business.phone,
       pushName: state.settings.business.name,
       lastCheckedAt: new Date().toISOString(),
     });
-    notify('WhatsApp Bridge paired', 'Unofficial WhatsApp Web session is active (Demo).');
-  }, [notify, state.settings.business.name, state.settings.business.phone]);
+    notify('WhatsApp connected', 'Ready to send messages and PDF invoices.');
+  }, [currentUser, notify, state.settings.business.name, state.settings.business.phone]);
 
   const simulateBridgeDisconnect = useCallback(() => {
+    if (!canManageWhatsAppConnection(currentUser)) return;
     setBridgeStatus({
       state: 'qr_ready',
       qrDataUrl: `totway-wa-bridge-demo-session-${Date.now()}`,
       lastCheckedAt: new Date().toISOString(),
     });
-    notify('WhatsApp Bridge disconnected', 'Scan QR code to reconnect session.', 'warning');
-  }, [notify]);
+    notify('WhatsApp disconnected', 'Scan QR code to reconnect.', 'warning');
+  }, [currentUser, notify]);
 
   const updateSettings = useCallback(
     (updater: (prev: AppSettings) => AppSettings) => {
+      if (!isAdmin) return;
       setState((prev) => ({
         ...prev,
         settings: updater(prev.settings),
       }));
     },
-    []
+    [isAdmin]
   );
 
   const isDemoDataLoaded = state.bookings.length > 0;
 
   const value = useMemo<StudioContextValue>(
     () => ({
-      admin,
+      admin: currentUser,
+      currentUser,
+      isAdmin,
+      isStaff,
       isDemoDataLoaded,
       theme,
-      activeNav,
+      activeNav: activeNavState,
       setActiveNav,
       setTheme,
       toggleTheme,
@@ -858,6 +1050,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       logout,
       loadDemoDataset,
       resetToCleanDefaults,
+      upsertStaff,
+      toggleStaffActive,
+      resetStaffPassword,
+      deleteStaff,
       upsertHospital,
       deleteHospital,
       upsertCustomer,
@@ -880,10 +1076,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updateSettings,
     }),
     [
-      admin,
+      currentUser,
+      isAdmin,
+      isStaff,
       isDemoDataLoaded,
       theme,
-      activeNav,
+      activeNavState,
+      setActiveNav,
       setTheme,
       toggleTheme,
       state,
@@ -907,6 +1106,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       logout,
       loadDemoDataset,
       resetToCleanDefaults,
+      upsertStaff,
+      toggleStaffActive,
+      resetStaffPassword,
+      deleteStaff,
       upsertHospital,
       deleteHospital,
       upsertCustomer,

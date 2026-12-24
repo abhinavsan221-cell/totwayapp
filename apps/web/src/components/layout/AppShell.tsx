@@ -23,6 +23,7 @@ import {
   Search,
   Settings,
   Sun,
+  User,
   Users,
   X,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import {
   getInitials,
   PAYMENT_STATUS_META,
 } from '../../utils/formatters';
+import { canViewBooking, getDefaultSectionForUser } from '../../utils/permissions';
 import { Badge } from '../ui/Primitives';
 
 interface NavItemConfig {
@@ -43,11 +45,7 @@ interface NavItemConfig {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-/**
- * Clean 8-item everyday studio navigation — zero clutter, zero dev jargon.
- * Offers live inside Packages, Payments live inside Invoices, Drive Folders live inside Customers.
- */
-const NAV_ITEMS: NavItemConfig[] = [
+const ADMIN_NAV_ITEMS: NavItemConfig[] = [
   { id: 'dashboard', label: 'Dashboard', mobileTitle: 'Dashboard', icon: LayoutDashboard },
   { id: 'bookings', label: 'Bookings', mobileTitle: 'Bookings', icon: CalendarDays },
   { id: 'customers', label: 'Customers', mobileTitle: 'Customers', icon: Users },
@@ -58,9 +56,15 @@ const NAV_ITEMS: NavItemConfig[] = [
   { id: 'settings', label: 'Settings', mobileTitle: 'Settings', icon: Settings },
 ];
 
-const MOBILE_PRIMARY_TABS: NavSection[] = ['dashboard', 'bookings', 'customers', 'invoices'];
+const STAFF_NAV_ITEMS: NavItemConfig[] = [
+  { id: 'bookings', label: 'My Bookings', mobileTitle: 'My Bookings', icon: CalendarDays },
+  { id: 'hospitals', label: 'Hospitals', mobileTitle: 'Hospitals', icon: Building2 },
+  { id: 'whatsapp', label: 'WhatsApp', mobileTitle: 'WhatsApp', icon: MessageCircle },
+];
 
-const MORE_SHEET_ITEMS: {
+const ADMIN_MOBILE_PRIMARY_TABS: NavSection[] = ['dashboard', 'bookings', 'customers', 'invoices'];
+
+const ADMIN_MORE_SHEET_ITEMS: {
   id: NavSection;
   title: string;
   subtitle: string;
@@ -69,7 +73,7 @@ const MORE_SHEET_ITEMS: {
   { id: 'hospitals', title: 'Hospitals', subtitle: 'Shoots & dates by hospital', icon: Building2 },
   { id: 'packages', title: 'Packages & Offers', subtitle: 'Rates, discounts & coupons', icon: Package },
   { id: 'whatsapp', title: 'WhatsApp', subtitle: 'Send messages & connect', icon: MessageCircle },
-  { id: 'settings', title: 'Settings', subtitle: 'Studio, GST, invoice & slots', icon: Settings },
+  { id: 'settings', title: 'Settings', subtitle: 'Studio, GST, staff & slots', icon: Settings },
 ];
 
 const SIDEBAR_STORAGE_KEY = 'totway_sidebar_collapsed_v1';
@@ -154,7 +158,7 @@ export const ToastStack: React.FC = () => {
 };
 
 /* -------------------------------------------------------------------------- */
-/* Clean Quick Search Modal (Ctrl+K)                                           */
+/* Role-Aware Quick Search Modal (Ctrl+K)                                      */
 /* -------------------------------------------------------------------------- */
 
 interface SearchEntry {
@@ -172,6 +176,8 @@ interface SearchEntry {
 
 const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const {
+    currentUser,
+    isStaff,
     state,
     setActiveNav,
     openEditBookingModal,
@@ -203,24 +209,24 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
     () => new Map(state.bookings.map((b) => [b.id, b])),
     [state.bookings]
   );
-  const invoiceByBookingId = useMemo(
-    () => new Map(state.invoices.map((inv) => [inv.bookingId, inv])),
-    [state.invoices]
+
+  const visibleBookings = useMemo(
+    () => state.bookings.filter((b) => canViewBooking(currentUser, b)),
+    [currentUser, state.bookings]
   );
 
   const entries = useMemo<SearchEntry[]>(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
-      return state.bookings.slice(0, 5).map((b) => {
+      return visibleBookings.slice(0, 5).map((b) => {
         const cust = customerById.get(b.customerId);
         const hosp = hospitalById.get(b.hospitalId);
-        const inv = invoiceByBookingId.get(b.id);
         const sm = BOOKING_STATUS_META[b.status];
         return {
           key: `recent-${b.id}`,
           group: 'Bookings',
           title: `${cust?.name ?? 'Customer'} · ${b.bookingCode}`,
-          subtitle: `${formatDateDisplay(b.shootDate)} at ${b.shootTime} · ${hosp?.name ?? inv?.snapshot.hospitalName ?? 'Hospital'}`,
+          subtitle: `${formatDateDisplay(b.shootDate)} at ${b.shootTime} · ${hosp?.name ?? 'Hospital'}`,
           meta: formatINR(b.finalAmountPaise),
           badgeLabel: sm.label,
           badgeTone: sm.tone,
@@ -232,12 +238,11 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
       });
     }
 
-    const bookings: SearchEntry[] = state.bookings
+    const bookings: SearchEntry[] = visibleBookings
       .filter((b) => {
         const cust = customerById.get(b.customerId);
         const hosp = hospitalById.get(b.hospitalId);
-        const inv = invoiceByBookingId.get(b.id);
-        return `${b.bookingCode} ${cust?.name ?? ''} ${cust?.whatsappNumber ?? ''} ${b.babyName ?? ''} ${hosp?.name ?? inv?.snapshot.hospitalName ?? ''}`
+        return `${b.bookingCode} ${cust?.name ?? ''} ${cust?.whatsappNumber ?? ''} ${b.babyName ?? ''} ${hosp?.name ?? ''}`
           .toLowerCase()
           .includes(q);
       })
@@ -245,13 +250,12 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
       .map((b) => {
         const cust = customerById.get(b.customerId);
         const hosp = hospitalById.get(b.hospitalId);
-        const inv = invoiceByBookingId.get(b.id);
         const sm = BOOKING_STATUS_META[b.status];
         return {
           key: `bk-${b.id}`,
           group: 'Bookings',
           title: `${cust?.name ?? 'Customer'} · ${b.bookingCode}`,
-          subtitle: `${formatDateDisplay(b.shootDate)} · ${b.shootTime} · ${hosp?.name ?? inv?.snapshot.hospitalName ?? 'Hospital'}`,
+          subtitle: `${formatDateDisplay(b.shootDate)} · ${b.shootTime} · ${hosp?.name ?? 'Hospital'}`,
           meta: formatINR(b.finalAmountPaise),
           badgeLabel: sm.label,
           badgeTone: sm.tone,
@@ -261,6 +265,25 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
           },
         };
       });
+
+    const hospitals: SearchEntry[] = state.hospitals
+      .filter((h) => `${h.name} ${h.areaCity}`.toLowerCase().includes(q))
+      .slice(0, 4)
+      .map((h) => ({
+        key: `hosp-${h.id}`,
+        group: 'Hospitals',
+        title: h.name,
+        subtitle: h.areaCity,
+        onSelect: () => {
+          setActiveNav('hospitals');
+          onClose();
+        },
+      }));
+
+    // Staff Quick Search strictly covers own bookings + hospitals (no Customers directory or Admin Invoices)
+    if (isStaff) {
+      return [...bookings, ...hospitals];
+    }
 
     const customers: SearchEntry[] = state.customers
       .filter((c) =>
@@ -308,36 +331,22 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
         };
       });
 
-    const hospitals: SearchEntry[] = state.hospitals
-      .filter((h) => `${h.name} ${h.areaCity}`.toLowerCase().includes(q))
-      .slice(0, 4)
-      .map((h) => ({
-        key: `hosp-${h.id}`,
-        group: 'Hospitals',
-        title: h.name,
-        subtitle: h.areaCity,
-        onSelect: () => {
-          setActiveNav('hospitals');
-          onClose();
-        },
-      }));
-
     return [...bookings, ...customers, ...invoices, ...hospitals];
   }, [
     bookingById,
     customerById,
     hospitalById,
-    invoiceByBookingId,
+    isStaff,
     onClose,
     openEditBookingModal,
     openInvoicePreview,
     openWhatsAppComposer,
     query,
     setActiveNav,
-    state.bookings,
     state.customers,
     state.hospitals,
     state.invoices,
+    visibleBookings,
   ]);
 
   useEffect(() => {
@@ -346,7 +355,9 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
 
   if (!open) return null;
 
-  const groups: SearchEntry['group'][] = ['Bookings', 'Customers', 'Invoices', 'Hospitals'];
+  const groups: SearchEntry['group'][] = isStaff
+    ? ['Bookings', 'Hospitals']
+    : ['Bookings', 'Customers', 'Invoices', 'Hospitals'];
   let idx = -1;
 
   return (
@@ -375,7 +386,11 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search customer, phone, booking ID, or hospital..."
+            placeholder={
+              isStaff
+                ? 'Search my bookings or hospitals...'
+                : 'Search customer, phone, booking ID, or hospital...'
+            }
             className="flex-1 min-w-0 bg-transparent text-base sm:text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:outline-none"
           />
           <button
@@ -483,7 +498,7 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
 };
 
 /* -------------------------------------------------------------------------- */
-/* Permanently Pinned Adaptive AppShell (Zero Taskbar Scrolling Bug!)          */
+/* Permanently Pinned Adaptive Role-Aware AppShell                             */
 /* -------------------------------------------------------------------------- */
 
 export interface AppShellProps {
@@ -492,7 +507,8 @@ export interface AppShellProps {
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const {
-    admin,
+    currentUser,
+    isStaff,
     theme,
     toggleTheme,
     activeNav,
@@ -514,18 +530,21 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const [searchOpen, setSearchOpen] = useState(false);
 
   const mainScrollRef = useRef<HTMLElement | null>(null);
+  const navItems = isStaff ? STAFF_NAV_ITEMS : ADMIN_NAV_ITEMS;
   const currentPrimaryNav = normalizeNav(activeNav);
+  const homeSection = getDefaultSectionForUser(currentUser);
 
   const logoSrc =
     theme === 'dark' ? './assets/totway-logo-light.png' : './assets/totway-logo-dark.png';
 
   const currentNavItem = useMemo(
-    () => NAV_ITEMS.find((item) => item.id === currentPrimaryNav) ?? NAV_ITEMS[0]!,
-    [currentPrimaryNav]
+    () => navItems.find((item) => item.id === currentPrimaryNav) ?? navItems[0]!,
+    [currentPrimaryNav, navItems]
   );
 
-  const isMoreTabActive =
-    moreSheetOpen || !MOBILE_PRIMARY_TABS.includes(currentPrimaryNav);
+  const isMoreTabActive = isStaff
+    ? moreSheetOpen
+    : moreSheetOpen || !ADMIN_MOBILE_PRIMARY_TABS.includes(currentPrimaryNav);
 
   useEffect(() => {
     try {
@@ -535,12 +554,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     }
   }, [sidebarCollapsed]);
 
-  // Reset only the inner main scroll area when switching sections
   useEffect(() => {
     mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [activeNav]);
 
-  // Global Ctrl+K shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -565,7 +582,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
   const renderSidebarNavList = (collapsed: boolean) => (
     <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-2.5 py-4 space-y-1">
-      {NAV_ITEMS.map((item) => {
+      {navItems.map((item) => {
         const Icon = item.icon;
         const isActive = currentPrimaryNav === item.id;
         return (
@@ -595,8 +612,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     <div className="p-3 border-t border-[var(--border)] shrink-0">
       {collapsed ? (
         <div className="flex flex-col items-center gap-2">
-          <div className="h-9 w-9 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-xs font-semibold flex items-center justify-center">
-            {getInitials(admin?.name ?? 'Admin')}
+          <div
+            title={`${currentUser?.name ?? 'User'}${isStaff ? ' (Staff)' : ''}`}
+            className="h-9 w-9 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-xs font-semibold flex items-center justify-center"
+          >
+            {getInitials(currentUser?.name ?? 'User')}
           </div>
           <button
             type="button"
@@ -611,13 +631,20 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       ) : (
         <div className="flex items-center gap-2.5 px-2 py-1.5">
           <div className="h-8 w-8 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-xs font-semibold flex items-center justify-center shrink-0">
-            {getInitials(admin?.name ?? 'Admin')}
+            {getInitials(currentUser?.name ?? 'User')}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-xs font-medium text-[var(--fg)] truncate">
-              {admin?.name ?? 'Studio Admin'}
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs font-medium text-[var(--fg)] truncate">
+                {currentUser?.name ?? 'Studio Admin'}
+              </span>
+              {isStaff && (
+                <Badge tone="primary" className="text-[10px] px-1.5 py-0 shrink-0">
+                  Staff
+                </Badge>
+              )}
             </div>
-            <div className="text-[11px] text-[var(--fg-subtle)] truncate">{admin?.email}</div>
+            <div className="text-[11px] text-[var(--fg-subtle)] truncate">{currentUser?.email}</div>
           </div>
           <button
             type="button"
@@ -634,7 +661,6 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   );
 
   return (
-    /* Locked h-dvh shell: Sidebar, Top Bar, and Mobile Bottom Bar NEVER scroll! */
     <div className="h-dvh w-full overflow-hidden bg-[var(--bg)] text-[var(--fg)] flex">
       {/* Desktop Permanently Pinned Sidebar (>= 1024px) */}
       <aside
@@ -649,7 +675,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         >
           <button
             type="button"
-            onClick={() => handleNavigate('dashboard')}
+            onClick={() => handleNavigate(homeSection)}
             className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left"
           >
             <img
@@ -748,11 +774,19 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           >
             <span className="flex items-center gap-2.5 min-w-0">
               <Search className="w-4 h-4 text-[var(--primary)] shrink-0" />
-              <span className="truncate">Search customer, phone, booking...</span>
+              <span className="truncate">
+                {isStaff ? 'Search my bookings or hospitals...' : 'Search customer, phone, booking...'}
+              </span>
             </span>
           </button>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {isStaff && (
+              <Badge tone="primary" className="hidden sm:inline-flex">
+                Staff · {currentUser?.name}
+              </Badge>
+            )}
+
             <button
               type="button"
               onClick={toggleTheme}
@@ -776,18 +810,23 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
         {/* Mobile Permanently Pinned Compact Top Bar (< 768px) */}
         <header className="flex md:hidden shrink-0 z-30 h-14 px-3.5 items-center justify-between gap-2 bg-[var(--bg)] border-b border-[var(--border)] no-print">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={() => handleNavigate('dashboard')}
+              onClick={() => handleNavigate(homeSection)}
               className="shrink-0 flex items-center"
             >
-              <img src={logoSrc} alt="Totway" className="h-7 w-auto object-contain" />
+              <img src={logoSrc} alt={state.settings.business.name} className="h-7 w-auto object-contain" />
             </button>
             <span className="h-4 w-px bg-[var(--border)] shrink-0" />
             <span className="font-heading text-base font-medium text-[var(--fg)] truncate">
               {currentNavItem.mobileTitle}
             </span>
+            {isStaff && (
+              <Badge tone="primary" className="text-[10px] px-1.5 py-0 shrink-0">
+                Staff
+              </Badge>
+            )}
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
@@ -810,7 +849,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </div>
         </header>
 
-        {/* ONLY THIS CONTAINER SCROLLS — Sidebar, Header & Bottom Taskbar stay 100% pinned! */}
+        {/* Independently Scrollable Main Content */}
         <main
           ref={mainScrollRef}
           className="flex-1 min-w-0 overflow-y-auto overflow-x-clip overscroll-y-contain"
@@ -820,58 +859,105 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </div>
         </main>
 
-        {/* Mobile Permanently Pinned 5-Tab Bottom Taskbar (< 768px) */}
+        {/* Mobile Permanently Pinned Bottom Taskbar (< 768px) */}
         <nav
           aria-label="Mobile navigation"
           className="md:hidden shrink-0 z-40 bg-[var(--card)] border-t border-[var(--border)] px-1.5 pt-1 pb-safe no-print"
         >
-          <div className="grid grid-cols-5 gap-0.5 max-w-lg mx-auto">
-            {(
-              [
-                { id: 'dashboard' as const, label: 'Home', icon: LayoutDashboard },
-                { id: 'bookings' as const, label: 'Bookings', icon: CalendarDays },
-                { id: 'customers' as const, label: 'Customers', icon: Users },
-                { id: 'invoices' as const, label: 'Invoices', icon: FileText },
-              ]
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const isActive = !moreSheetOpen && currentPrimaryNav === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleNavigate(tab.id)}
-                  className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
-                    isActive ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
-                  }`}
-                >
-                  {isActive && (
-                    <span className="absolute top-0.5 h-0.5 w-7 rounded-full bg-[var(--primary)]" />
-                  )}
-                  <Icon className="w-5 h-5" />
-                  <span className="text-[10px] font-medium leading-tight">{tab.label}</span>
-                </button>
-              );
-            })}
+          {isStaff ? (
+            /* Staff 4-Tab Bottom Bar */
+            <div className="grid grid-cols-4 gap-0.5 max-w-lg mx-auto">
+              {(
+                [
+                  { id: 'bookings' as const, label: 'My Bookings', icon: CalendarDays },
+                  { id: 'hospitals' as const, label: 'Hospitals', icon: Building2 },
+                  { id: 'whatsapp' as const, label: 'WhatsApp', icon: MessageCircle },
+                ]
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const isActive = !moreSheetOpen && currentPrimaryNav === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleNavigate(tab.id)}
+                    className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
+                      isActive ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
+                    }`}
+                  >
+                    {isActive && (
+                      <span className="absolute top-0.5 h-0.5 w-7 rounded-full bg-[var(--primary)]" />
+                    )}
+                    <Icon className="w-5 h-5" />
+                    <span className="text-[10px] font-medium leading-tight">{tab.label}</span>
+                  </button>
+                );
+              })}
 
-            <button
-              type="button"
-              onClick={() => setMoreSheetOpen((v) => !v)}
-              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
-                isMoreTabActive ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
-              }`}
-            >
-              {isMoreTabActive && (
-                <span className="absolute top-0.5 h-0.5 w-7 rounded-full bg-[var(--primary)]" />
-              )}
-              <LayoutGrid className="w-5 h-5" />
-              <span className="text-[10px] font-medium leading-tight">More</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setMoreSheetOpen((v) => !v)}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
+                  isMoreTabActive ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
+                }`}
+              >
+                {isMoreTabActive && (
+                  <span className="absolute top-0.5 h-0.5 w-7 rounded-full bg-[var(--primary)]" />
+                )}
+                <User className="w-5 h-5" />
+                <span className="text-[10px] font-medium leading-tight">Profile</span>
+              </button>
+            </div>
+          ) : (
+            /* Admin 5-Tab Bottom Bar */
+            <div className="grid grid-cols-5 gap-0.5 max-w-lg mx-auto">
+              {(
+                [
+                  { id: 'dashboard' as const, label: 'Home', icon: LayoutDashboard },
+                  { id: 'bookings' as const, label: 'Bookings', icon: CalendarDays },
+                  { id: 'customers' as const, label: 'Customers', icon: Users },
+                  { id: 'invoices' as const, label: 'Invoices', icon: FileText },
+                ]
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const isActive = !moreSheetOpen && currentPrimaryNav === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleNavigate(tab.id)}
+                    className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
+                      isActive ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
+                    }`}
+                  >
+                    {isActive && (
+                      <span className="absolute top-0.5 h-0.5 w-7 rounded-full bg-[var(--primary)]" />
+                    )}
+                    <Icon className="w-5 h-5" />
+                    <span className="text-[10px] font-medium leading-tight">{tab.label}</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setMoreSheetOpen((v) => !v)}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
+                  isMoreTabActive ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
+                }`}
+              >
+                {isMoreTabActive && (
+                  <span className="absolute top-0.5 h-0.5 w-7 rounded-full bg-[var(--primary)]" />
+                )}
+                <LayoutGrid className="w-5 h-5" />
+                <span className="text-[10px] font-medium leading-tight">More</span>
+              </button>
+            </div>
+          )}
         </nav>
       </div>
 
-      {/* Mobile Floating "+ New Booking" Button (stays pinned above bottom taskbar) */}
+      {/* Mobile Floating "+ New Booking" Button */}
       {!moreSheetOpen && !searchOpen && (
         <button
           type="button"
@@ -884,7 +970,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </button>
       )}
 
-      {/* Clean Mobile "More" Bottom Sheet (only 4 items + Sign Out) */}
+      {/* Mobile Bottom Sheet ("More" for Admin, "Profile" for Staff) */}
       {moreSheetOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex items-end no-print">
           <div
@@ -895,7 +981,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             <div className="pt-2.5 pb-3 px-5 bg-[var(--card)] border-b border-[var(--border)]">
               <div className="w-10 h-1 rounded-full bg-[var(--border)] mx-auto mb-3" />
               <div className="flex items-center justify-between">
-                <h2 className="font-heading text-xl text-[var(--fg)]">More</h2>
+                <h2 className="font-heading text-xl text-[var(--fg)]">
+                  {isStaff ? 'Staff Profile' : 'More'}
+                </h2>
                 <button
                   type="button"
                   onClick={() => setMoreSheetOpen(false)}
@@ -907,32 +995,51 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             </div>
 
             <div className="p-4 space-y-3 pb-safe">
-              <div className="grid grid-cols-2 gap-2.5">
-                {MORE_SHEET_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = currentPrimaryNav === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleNavigate(item.id)}
-                      className={`p-3.5 rounded-2xl border text-left flex flex-col gap-2 cursor-pointer ${
-                        isActive
-                          ? 'bg-[var(--primary)]/12 border-[var(--primary)]/35'
-                          : 'bg-[var(--card)] border-[var(--border)]'
-                      }`}
-                    >
-                      <div className="h-9 w-9 rounded-xl bg-[var(--secondary)] text-[var(--primary)] flex items-center justify-center">
-                        <Icon className="w-[18px] h-[18px]" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-medium text-[var(--fg)]">{item.title}</div>
-                        <div className="text-xs text-[var(--fg-muted)] mt-0.5">{item.subtitle}</div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              {isStaff ? (
+                <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex items-center gap-3">
+                  <div className="h-11 w-11 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] font-semibold text-sm flex items-center justify-center shrink-0">
+                    {getInitials(currentUser?.name ?? 'Staff')}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-[var(--fg)] truncate">
+                        {currentUser?.name}
+                      </span>
+                      <Badge tone="primary">Staff</Badge>
+                    </div>
+                    <div className="text-xs text-[var(--fg-muted)] truncate mt-0.5">
+                      {currentUser?.email}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5">
+                  {ADMIN_MORE_SHEET_ITEMS.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = currentPrimaryNav === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleNavigate(item.id)}
+                        className={`p-3.5 rounded-2xl border text-left flex flex-col gap-2 cursor-pointer ${
+                          isActive
+                            ? 'bg-[var(--primary)]/12 border-[var(--primary)]/35'
+                            : 'bg-[var(--card)] border-[var(--border)]'
+                        }`}
+                      >
+                        <div className="h-9 w-9 rounded-xl bg-[var(--secondary)] text-[var(--primary)] flex items-center justify-center">
+                          <Icon className="w-[18px] h-[18px]" />
+                        </div>
+                        <div>
+                          <div className="text-sm font-medium text-[var(--fg)]">{item.title}</div>
+                          <div className="text-xs text-[var(--fg-muted)] mt-0.5">{item.subtitle}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <button
                 type="button"

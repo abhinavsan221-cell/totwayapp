@@ -23,6 +23,11 @@ import {
   Select,
 } from '../../components/ui/Primitives';
 import { formatDateDisplay, formatDateTimeDisplay } from '../../utils/formatters';
+import {
+  canManageWhatsAppConnection,
+  canViewBooking,
+  canViewWhatsAppLog,
+} from '../../utils/permissions';
 
 const MESSAGE_TYPE_LABELS: Record<WhatsAppEventKey, string> = {
   booking_confirmation: 'Booking Confirmation',
@@ -35,6 +40,9 @@ const MESSAGE_TYPE_LABELS: Record<WhatsAppEventKey, string> = {
 
 export const WhatsAppPage: React.FC = () => {
   const {
+    currentUser,
+    isAdmin,
+    isStaff,
     state,
     bridgeStatus,
     setActiveNav,
@@ -44,8 +52,22 @@ export const WhatsAppPage: React.FC = () => {
     simulateBridgeDisconnect,
   } = useStudio();
 
+  const canManageConn = canManageWhatsAppConnection(currentUser);
+
+  // Staff can only send messages for their own bookings
+  const visibleBookings = useMemo(
+    () => state.bookings.filter((b) => canViewBooking(currentUser, b)),
+    [currentUser, state.bookings]
+  );
+
+  const selectableCustomers = useMemo(() => {
+    if (isAdmin) return state.customers;
+    const ownedCustomerIds = new Set(visibleBookings.map((b) => b.customerId));
+    return state.customers.filter((c) => ownedCustomerIds.has(c.id));
+  }, [isAdmin, state.customers, visibleBookings]);
+
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
-    state.customers[0]?.id ?? ''
+    selectableCustomers[0]?.id ?? ''
   );
   const [selectedBookingId, setSelectedBookingId] = useState<string>('');
   const [selectedEventKey, setSelectedEventKey] =
@@ -54,24 +76,24 @@ export const WhatsAppPage: React.FC = () => {
 
   // Keep customer & booking auto-synced
   useEffect(() => {
-    if (state.customers.length === 0) {
+    if (selectableCustomers.length === 0) {
       setSelectedCustomerId('');
       setSelectedBookingId('');
       return;
     }
-    const exists = state.customers.some((c) => c.id === selectedCustomerId);
-    const activeCustId = exists ? selectedCustomerId : state.customers[0]!.id;
+    const exists = selectableCustomers.some((c) => c.id === selectedCustomerId);
+    const activeCustId = exists ? selectedCustomerId : selectableCustomers[0]!.id;
     if (!exists) setSelectedCustomerId(activeCustId);
 
-    const custBookings = state.bookings.filter((b) => b.customerId === activeCustId);
+    const custBookings = visibleBookings.filter((b) => b.customerId === activeCustId);
     if (!custBookings.some((b) => b.id === selectedBookingId)) {
       setSelectedBookingId(custBookings[0]?.id ?? '');
     }
-  }, [state.customers, state.bookings, selectedCustomerId, selectedBookingId]);
+  }, [selectableCustomers, visibleBookings, selectedCustomerId, selectedBookingId]);
 
   const customerBookings = useMemo(
-    () => state.bookings.filter((b) => b.customerId === selectedCustomerId),
-    [state.bookings, selectedCustomerId]
+    () => visibleBookings.filter((b) => b.customerId === selectedCustomerId),
+    [visibleBookings, selectedCustomerId]
   );
 
   const customerMap = useMemo(
@@ -83,9 +105,14 @@ export const WhatsAppPage: React.FC = () => {
     [state.invoices]
   );
 
+  const visibleLogs = useMemo(
+    () => state.whatsappLogs.filter((log) => canViewWhatsAppLog(currentUser, log)),
+    [currentUser, state.whatsappLogs]
+  );
+
   const filteredLogs = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
-    return state.whatsappLogs
+    return visibleLogs
       .filter((log) => {
         if (!q) return true;
         const cust = customerMap.get(log.customerId);
@@ -98,7 +125,7 @@ export const WhatsAppPage: React.FC = () => {
       })
       .slice()
       .sort((a, b) => b.sentAt.localeCompare(a.sentAt));
-  }, [state.whatsappLogs, historySearch, customerMap]);
+  }, [visibleLogs, historySearch, customerMap]);
 
   const isConnected = bridgeStatus.state === 'connected';
 
@@ -120,21 +147,25 @@ export const WhatsAppPage: React.FC = () => {
             WhatsApp
           </h1>
           <p className="text-sm text-[var(--fg-muted)] mt-1">
-            Send confirmations, PDF invoices, and reminders to customers.
+            {isStaff
+              ? 'Send confirmations, PDF invoices, and reminders for your own bookings.'
+              : 'Send confirmations, PDF invoices, and reminders to customers.'}
           </p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setActiveNav('settings')}
-          className="self-start sm:self-auto"
-        >
-          <Settings className="w-4 h-4" />
-          Message Templates
-        </Button>
+        {isAdmin && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setActiveNav('settings')}
+            className="self-start sm:self-auto"
+          >
+            <Settings className="w-4 h-4" />
+            Message Templates
+          </Button>
+        )}
       </div>
 
-      {/* Connection Status Card */}
+      {/* Connection Status Card (Read-only for Staff; QR & Controls for Admin) */}
       <Card className="p-5 sm:p-6">
         {isConnected ? (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -152,14 +183,30 @@ export const WhatsAppPage: React.FC = () => {
               </div>
             </div>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={simulateBridgeDisconnect}
-              className="self-start sm:self-auto"
-            >
-              Disconnect / Re-scan QR
-            </Button>
+            {canManageConn && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={simulateBridgeDisconnect}
+                className="self-start sm:self-auto"
+              >
+                Disconnect / Re-scan QR
+              </Button>
+            )}
+          </div>
+        ) : !canManageConn ? (
+          <div className="flex items-center gap-3.5">
+            <div className="h-11 w-11 rounded-2xl bg-[var(--warning-bg)] flex items-center justify-center shrink-0">
+              <span className="h-3 w-3 rounded-full bg-[var(--warning)] ring-4 ring-[var(--warning)]/25" />
+            </div>
+            <div>
+              <div className="text-base font-semibold text-[var(--fg)]">
+                WhatsApp Disconnected
+              </div>
+              <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+                Please ask Admin to reconnect WhatsApp, or use Open in WhatsApp App when sending.
+              </p>
+            </div>
           </div>
         ) : (
           <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
@@ -203,9 +250,11 @@ export const WhatsAppPage: React.FC = () => {
       <Card className="p-5 sm:p-6 space-y-4">
         <h2 className="font-heading text-xl text-[var(--fg)]">Send a Message</h2>
 
-        {state.customers.length === 0 ? (
+        {selectableCustomers.length === 0 ? (
           <p className="text-sm text-[var(--fg-muted)]">
-            Add a customer or booking first to send a WhatsApp message.
+            {isStaff
+              ? 'Create a booking first to send WhatsApp messages for your bookings.'
+              : 'Add a customer or booking first to send a WhatsApp message.'}
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
@@ -215,7 +264,7 @@ export const WhatsAppPage: React.FC = () => {
                   value={selectedCustomerId}
                   onChange={(e) => setSelectedCustomerId(e.target.value)}
                 >
-                  {state.customers.map((c) => (
+                  {selectableCustomers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({formatPhoneDisplay(c.whatsappNumber)})
                     </option>
@@ -265,7 +314,7 @@ export const WhatsAppPage: React.FC = () => {
               <Button
                 variant="whatsapp"
                 className="w-full"
-                disabled={!selectedCustomerId}
+                disabled={!selectedCustomerId || (isStaff && !selectedBookingId)}
                 onClick={handleReviewAndSend}
               >
                 <Send className="w-4 h-4" />
@@ -279,8 +328,10 @@ export const WhatsAppPage: React.FC = () => {
       {/* Message History */}
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="font-heading text-xl text-[var(--fg)]">Message History</h2>
-          {state.whatsappLogs.length > 0 && (
+          <h2 className="font-heading text-xl text-[var(--fg)]">
+            {isStaff ? 'My Message History' : 'Message History'}
+          </h2>
+          {visibleLogs.length > 0 && (
             <div className="relative w-full sm:w-72">
               <Search className="w-4 h-4 text-[var(--fg-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
@@ -308,7 +359,7 @@ export const WhatsAppPage: React.FC = () => {
             icon={<MessageCircle className="w-5 h-5" />}
             title="No messages sent yet"
             description={
-              state.whatsappLogs.length === 0
+              visibleLogs.length === 0
                 ? 'Messages you send to customers will appear here.'
                 : 'No messages matched your search.'
             }
@@ -332,6 +383,11 @@ export const WhatsAppPage: React.FC = () => {
                         {formatPhoneDisplay(log.recipientPhone)}
                       </span>
                       <Badge tone="neutral">{MESSAGE_TYPE_LABELS[log.eventKey]}</Badge>
+                      {isAdmin && log.createdByName && (
+                        <Badge tone="neutral" className="text-[10px]">
+                          By {log.createdByName}
+                        </Badge>
+                      )}
                       {log.attachedPdf && (
                         <button
                           type="button"

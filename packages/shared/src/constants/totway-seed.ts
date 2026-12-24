@@ -6,6 +6,7 @@ import type {
   Invoice,
   Offer,
   Payment,
+  StaffMember,
   StudioPackage,
   WhatsAppLog,
   WhatsAppTemplate,
@@ -344,8 +345,28 @@ export const DEFAULT_DEMO_OFFERS: Offer[] = [
   },
 ];
 
+export const DEFAULT_DEMO_STAFF: StaffMember[] = [
+  {
+    id: 'staff-priya',
+    name: 'Priya Nair',
+    email: 'priya@totwaystudios.com',
+    password: 'priya2026',
+    isActive: true,
+    createdAt: '2026-06-15T09:00:00Z',
+  },
+  {
+    id: 'staff-karthik',
+    name: 'Karthik Rao',
+    email: 'karthik@totwaystudios.com',
+    password: 'karthik2026',
+    isActive: true,
+    createdAt: '2026-07-01T09:00:00Z',
+  },
+];
+
 export interface DemoStoreState {
   settings: AppSettings;
+  staff: StaffMember[];
   hospitals: Hospital[];
   customers: Customer[];
   packages: StudioPackage[];
@@ -385,6 +406,8 @@ function makeSeedBooking(params: {
   }>;
   driveFolderUrl?: string;
   notes?: string;
+  createdById?: string;
+  createdByName?: string;
   createdAt: string;
 }): { booking: Booking; invoice: Invoice; payments: Payment[] } {
   const totalPaid = params.paymentsInput.reduce((sum, p) => sum + p.amountPaise, 0);
@@ -431,6 +454,8 @@ function makeSeedBooking(params: {
     balanceDuePaise: pricing.balanceDuePaise,
     paymentStatus: pricing.paymentStatus,
     notes: params.notes,
+    createdById: params.createdById ?? 'admin',
+    createdByName: params.createdByName ?? 'Admin',
     createdAt: params.createdAt,
     updatedAt: params.createdAt,
   };
@@ -517,6 +542,7 @@ function makeSeedBooking(params: {
 export function createCleanTotwayState(): DemoStoreState {
   return {
     settings: structuredClone(DEFAULT_TOTWAY_SETTINGS),
+    staff: [],
     hospitals: [],
     customers: [],
     packages: structuredClone(DEFAULT_TOTWAY_PACKAGES),
@@ -530,6 +556,10 @@ export function createCleanTotwayState(): DemoStoreState {
 }
 
 export function createDemoTotwayState(): DemoStoreState {
+  const staff = structuredClone(DEFAULT_DEMO_STAFF);
+  const priya = staff[0]!;
+  const karthik = staff[1]!;
+
   const hospitals: Hospital[] = [
     {
       id: 'hosp-cloudnine-oldairport',
@@ -540,6 +570,8 @@ export function createDemoTotwayState(): DemoStoreState {
       contactPhone: '+91 80 6799 9999',
       notes: 'Natural daylight best in East Wing rooms between 9:30 AM and 12:30 PM.',
       isActive: true,
+      createdById: 'admin',
+      createdByName: 'Admin',
       createdAt: '2026-07-01T08:00:00Z',
     },
     {
@@ -551,6 +583,8 @@ export function createDemoTotwayState(): DemoStoreState {
       contactPhone: '+91 80 6723 8900',
       notes: 'Carry visitor pass ID at Level 2 Maternity Reception.',
       isActive: true,
+      createdById: 'admin',
+      createdByName: 'Admin',
       createdAt: '2026-07-10T08:00:00Z',
     },
     {
@@ -562,6 +596,8 @@ export function createDemoTotwayState(): DemoStoreState {
       contactPhone: '+91 80 4241 2345',
       notes: 'Parking available at Basement B2 near Maternity Elevator.',
       isActive: true,
+      createdById: priya.id,
+      createdByName: priya.name,
       createdAt: '2026-08-05T08:00:00Z',
     },
     {
@@ -573,6 +609,8 @@ export function createDemoTotwayState(): DemoStoreState {
       contactPhone: '+91 80 6691 4000',
       notes: 'Premium delivery suites have wide window ledges ideal for wrapped poses.',
       isActive: true,
+      createdById: karthik.id,
+      createdByName: karthik.name,
       createdAt: '2026-09-12T08:00:00Z',
     },
   ];
@@ -679,6 +717,8 @@ export function createDemoTotwayState(): DemoStoreState {
         },
       ],
       notes: 'Room 312 — Natural morning light window side.',
+      createdById: priya.id,
+      createdByName: priya.name,
       createdAt: getRelativeDate(-2) + 'T10:15:00Z',
     }),
     // Today's booking #2 (Anjali - Signature Wrapped - Shoot Done, Editing, partial payment)
@@ -736,6 +776,8 @@ export function createDemoTotwayState(): DemoStoreState {
       ],
       driveFolderUrl: '',
       notes: 'Discharge planned at 1:00 PM; arrive promptly at 9:30 AM.',
+      createdById: karthik.id,
+      createdByName: karthik.name,
       createdAt: getRelativeDate(-1) + 'T09:00:00Z',
     }),
     // Upcoming next week (Rahul repeat Milestone booking!)
@@ -761,6 +803,8 @@ export function createDemoTotwayState(): DemoStoreState {
       ],
       driveFolderUrl: '',
       notes: 'Follow-up homecoming portraits for extended family.',
+      createdById: priya.id,
+      createdByName: priya.name,
       createdAt: getRelativeDate(-1) + 'T14:45:00Z',
     }),
     // Completed last month (Arun - Bump to Baby Combo - Fully Paid)
@@ -881,6 +925,8 @@ export function createDemoTotwayState(): DemoStoreState {
       providerMode: 'baileys_bridge',
       status: 'sent',
       providerMessageId: 'BAE5F9128AC1',
+      createdById: priya.id,
+      createdByName: priya.name,
       sentAt: getRelativeDate(-2) + 'T10:25:00Z',
     },
     {
@@ -896,6 +942,8 @@ export function createDemoTotwayState(): DemoStoreState {
       providerMode: 'baileys_bridge',
       status: 'sent',
       providerMessageId: 'BAE5F9981DE4',
+      createdById: 'admin',
+      createdByName: 'Admin',
       sentAt: getRelativeDate(0) + 'T09:20:00Z',
     },
     {
@@ -910,6 +958,8 @@ export function createDemoTotwayState(): DemoStoreState {
       providerMode: 'baileys_bridge',
       status: 'sent',
       providerMessageId: 'BAE5FA012BB9',
+      createdById: karthik.id,
+      createdByName: karthik.name,
       sentAt: getRelativeDate(-1) + 'T18:00:00Z',
     },
   ];
@@ -920,6 +970,7 @@ export function createDemoTotwayState(): DemoStoreState {
 
   return {
     settings,
+    staff,
     hospitals,
     customers,
     packages: structuredClone(DEFAULT_TOTWAY_PACKAGES),

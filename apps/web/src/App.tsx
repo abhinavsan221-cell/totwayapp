@@ -14,6 +14,7 @@ import { SettingsPage } from './features/settings/SettingsPage';
 import { WhatsAppComposerModal } from './features/whatsapp/WhatsAppComposerModal';
 import { WhatsAppPage } from './features/whatsapp/WhatsAppPage';
 import { useStudio, type NavSection } from './store/StudioContext';
+import { canAccessSection, getDefaultSectionForUser } from './utils/permissions';
 
 const INTRO_SESSION_KEY = 'totway_intro_played_v2';
 
@@ -35,8 +36,21 @@ function getPageTransitionKey(activeNav: NavSection): string {
 
 function renderActiveModule(
   activeNav: NavSection,
+  isStaff: boolean,
   onReplayIntro: () => void
 ): React.ReactNode {
+  if (isStaff) {
+    switch (activeNav) {
+      case 'hospitals':
+        return <HospitalsPage />;
+      case 'whatsapp':
+        return <WhatsAppPage />;
+      case 'bookings':
+      default:
+        return <BookingsPage />;
+    }
+  }
+
   switch (activeNav) {
     case 'dashboard':
       return <DashboardPage />;
@@ -63,7 +77,7 @@ function renderActiveModule(
 }
 
 export const App: React.FC = () => {
-  const { admin, activeNav, theme } = useStudio();
+  const { currentUser, isStaff, activeNav, theme } = useStudio();
 
   const [showIntro, setShowIntro] = useState<boolean>(() => {
     try {
@@ -93,7 +107,7 @@ export const App: React.FC = () => {
     }
   }, [theme]);
 
-  if (!admin) {
+  if (!currentUser) {
     return (
       <>
         {showIntro && <TotwayLogoIntro onComplete={handleIntroComplete} />}
@@ -105,12 +119,16 @@ export const App: React.FC = () => {
     );
   }
 
+  const effectiveNav = canAccessSection(currentUser, activeNav)
+    ? activeNav
+    : getDefaultSectionForUser(currentUser);
+
   return (
     <>
       {showIntro && <TotwayLogoIntro onComplete={handleIntroComplete} />}
       <AppShell>
-        <div key={getPageTransitionKey(activeNav)} className="totway-page-enter">
-          {renderActiveModule(activeNav, handleReplayIntro)}
+        <div key={`${currentUser.role}-${getPageTransitionKey(effectiveNav)}`} className="totway-page-enter">
+          {renderActiveModule(effectiveNav, isStaff, handleReplayIntro)}
         </div>
       </AppShell>
       <BookingFormModal />

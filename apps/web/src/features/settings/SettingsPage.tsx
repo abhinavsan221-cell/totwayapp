@@ -4,6 +4,7 @@ import {
   Building,
   CalendarClock,
   Check,
+  Edit3,
   FileText,
   FolderOpen,
   KeyRound,
@@ -18,7 +19,10 @@ import {
   RotateCcw,
   Save,
   Sun,
+  Trash2,
   User,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -29,16 +33,21 @@ import {
   type GstMode,
   type GstType,
   type PaymentMethod,
+  type StaffMember,
   type WhatsAppEventKey,
   type WhatsAppProviderMode,
   type WhatsAppTemplate,
 } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
+import { computeStaffActivity } from '../../store/studioLogic';
 import {
+  Badge,
   Button,
   Card,
+  EmptyState,
   Field,
   Input,
+  Modal,
   Switch,
   Textarea,
 } from '../../components/ui/Primitives';
@@ -55,6 +64,7 @@ type SettingsTabId =
   | 'invoice'
   | 'whatsapp'
   | 'booking_payments'
+  | 'staff'
   | 'account';
 
 const SETTINGS_TABS: Array<{
@@ -92,6 +102,12 @@ const SETTINGS_TABS: Array<{
     label: 'Booking & Payments',
     shortLabel: 'Booking',
     icon: <CalendarClock className="w-4 h-4" />,
+  },
+  {
+    id: 'staff',
+    label: 'Staff Accounts',
+    shortLabel: 'Staff',
+    icon: <Users className="w-4 h-4" />,
   },
   {
     id: 'account',
@@ -142,6 +158,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
     setActiveNav,
     updateSettings,
     updateTemplate,
+    upsertStaff,
+    toggleStaffActive,
+    resetStaffPassword,
+    deleteStaff,
     loadDemoDataset,
     resetToCleanDefaults,
     notify,
@@ -149,6 +169,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
 
   const { settings } = state;
   const [activeTab, setActiveTab] = useState<SettingsTabId>('business');
+
+  // Staff Account Management state
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [staffName, setStaffName] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [staffActive, setStaffActive] = useState(true);
+  const [staffError, setStaffError] = useState('');
+
+  const [resetPwdStaff, setResetPwdStaff] = useState<StaffMember | null>(null);
+  const [resetPwdValue, setResetPwdValue] = useState('');
+  const [resetPwdError, setResetPwdError] = useState('');
+  const [confirmDeleteStaffId, setConfirmDeleteStaffId] = useState<string | null>(null);
 
   // Time slot input
   const [newSlotInput, setNewSlotInput] = useState('');
@@ -1399,7 +1433,172 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
             </div>
           )}
 
-          {/* ================ 6. ACCOUNT & APPEARANCE ================ */}
+          {/* ================ 6. STAFF ACCOUNTS ================ */}
+          {activeTab === 'staff' && (
+            <div className="space-y-6">
+              <Card className="p-5 sm:p-7 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-heading text-2xl text-[var(--fg)]">Staff Accounts</h2>
+                    <p className="text-xs text-[var(--fg-muted)] mt-1">
+                      Staff can add bookings, hospitals &amp; send WhatsApp for their own bookings.
+                      They cannot delete entries or access revenue, settings, or other staff&apos;s bookings.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setEditingStaff(null);
+                      setStaffName('');
+                      setStaffEmail('');
+                      setStaffPassword('');
+                      setStaffActive(true);
+                      setStaffError('');
+                      setStaffModalOpen(true);
+                    }}
+                    className="self-start sm:self-auto shrink-0"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    Add Staff
+                  </Button>
+                </div>
+
+                {state.staff.length === 0 ? (
+                  <EmptyState
+                    icon={<Users className="w-5 h-5" />}
+                    title="No staff accounts yet"
+                    description="Create a login for your photographers or assistants so they can add bookings and hospitals from their own sign-in."
+                    action={
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setEditingStaff(null);
+                          setStaffName('');
+                          setStaffEmail('');
+                          setStaffPassword('');
+                          setStaffActive(true);
+                          setStaffError('');
+                          setStaffModalOpen(true);
+                        }}
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        Add First Staff Member
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border)] overflow-hidden">
+                    {state.staff.map((member) => {
+                      const activity = computeStaffActivity(state, member.id);
+                      const isConfirmingRemove = confirmDeleteStaffId === member.id;
+                      return (
+                        <div
+                          key={member.id}
+                          className={`p-4 sm:p-5 flex flex-col gap-3.5 bg-[var(--card)] ${
+                            !member.isActive ? 'opacity-70' : ''
+                          }`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-semibold text-[var(--fg)]">
+                                  {member.name}
+                                </span>
+                                <Badge tone={member.isActive ? 'success' : 'neutral'}>
+                                  {member.isActive ? 'Active' : 'Disabled'}
+                                </Badge>
+                              </div>
+                              <div className="text-xs text-[var(--fg-muted)] truncate">
+                                {member.email}
+                              </div>
+                              <div className="text-[11px] text-[var(--fg-subtle)] tabular-nums">
+                                {activity.bookingsCount} booking{activity.bookingsCount === 1 ? '' : 's'} ·{' '}
+                                {activity.hospitalsCount} hospital{activity.hospitalsCount === 1 ? '' : 's'} ·{' '}
+                                {activity.whatsappSentCount} WhatsApp sent
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <div className="w-auto">
+                                <Switch
+                                  checked={member.isActive}
+                                  onChange={() => toggleStaffActive(member.id)}
+                                />
+                              </div>
+
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setEditingStaff(member);
+                                  setStaffName(member.name);
+                                  setStaffEmail(member.email);
+                                  setStaffPassword('');
+                                  setStaffActive(member.isActive);
+                                  setStaffError('');
+                                  setStaffModalOpen(true);
+                                }}
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                Edit
+                              </Button>
+
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setResetPwdStaff(member);
+                                  setResetPwdValue('');
+                                  setResetPwdError('');
+                                }}
+                              >
+                                <KeyRound className="w-3.5 h-3.5" />
+                                Reset Password
+                              </Button>
+
+                              {isConfirmingRemove ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    onClick={() => {
+                                      deleteStaff(member.id);
+                                      setConfirmDeleteStaffId(null);
+                                    }}
+                                  >
+                                    Confirm
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setConfirmDeleteStaffId(null)}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteStaffId(member.id)}
+                                  aria-label={`Remove ${member.name}`}
+                                  title="Remove staff (keeps past bookings & hospitals)"
+                                  className="h-9 w-9 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-bg)] cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
+
+          {/* ================ 7. ACCOUNT & APPEARANCE ================ */}
           {activeTab === 'account' && (
             <div className="space-y-6">
               {/* Theme & Intro Animation */}
@@ -1651,6 +1850,145 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
           )}
         </div>
       </div>
+
+      {/* Add / Edit Staff Modal */}
+      <Modal
+        open={staffModalOpen}
+        onClose={() => setStaffModalOpen(false)}
+        title={editingStaff ? 'Edit Staff Account' : 'Add Staff Account'}
+        subtitle={
+          editingStaff
+            ? 'Update staff details or active status.'
+            : 'Create a dedicated login for a staff member.'
+        }
+        size="md"
+        footer={
+          <>
+            <Button variant="outline" type="button" onClick={() => setStaffModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="staff-member-form">
+              <Check className="w-4 h-4" />
+              {editingStaff ? 'Save Changes' : 'Create Staff'}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="staff-member-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setStaffError('');
+            const res = upsertStaff({
+              id: editingStaff?.id,
+              name: staffName,
+              email: staffEmail,
+              password: staffPassword || undefined,
+              isActive: staffActive,
+            });
+            if (!res.ok) {
+              setStaffError(res.error || 'Could not save staff account.');
+              return;
+            }
+            setStaffModalOpen(false);
+          }}
+          className="space-y-4"
+        >
+          {staffError && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[var(--danger-bg)] border border-[var(--danger)]/20 text-xs text-[var(--danger)]">
+              {staffError}
+            </div>
+          )}
+          <Field label="Full Name" required>
+            <Input
+              value={staffName}
+              onChange={(e) => setStaffName(e.target.value)}
+              placeholder="e.g. Priya Nair"
+              required
+            />
+          </Field>
+          <Field label="Staff Email" required>
+            <Input
+              type="email"
+              value={staffEmail}
+              onChange={(e) => setStaffEmail(e.target.value)}
+              placeholder="priya@totwaystudios.com"
+              required
+            />
+          </Field>
+          <Field
+            label={editingStaff ? 'New Password (leave blank to keep current)' : 'Password'}
+            required={!editingStaff}
+          >
+            <Input
+              type="password"
+              value={staffPassword}
+              onChange={(e) => setStaffPassword(e.target.value)}
+              placeholder="At least 6 characters"
+              required={!editingStaff}
+            />
+          </Field>
+          <div className="pt-1">
+            <Switch
+              checked={staffActive}
+              onChange={setStaffActive}
+              label="Account Active"
+              description="Disabled staff cannot sign in."
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Reset Staff Password Modal */}
+      <Modal
+        open={Boolean(resetPwdStaff)}
+        onClose={() => setResetPwdStaff(null)}
+        title="Reset Staff Password"
+        subtitle={resetPwdStaff ? `${resetPwdStaff.name} (${resetPwdStaff.email})` : undefined}
+        size="md"
+        footer={
+          <>
+            <Button variant="outline" type="button" onClick={() => setResetPwdStaff(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="reset-staff-pwd-form">
+              <KeyRound className="w-4 h-4" />
+              Update Password
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="reset-staff-pwd-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!resetPwdStaff) return;
+            setResetPwdError('');
+            const res = resetStaffPassword(resetPwdStaff.id, resetPwdValue);
+            if (!res.ok) {
+              setResetPwdError(res.error || 'Could not update password.');
+              return;
+            }
+            setResetPwdStaff(null);
+          }}
+          className="space-y-4"
+        >
+          {resetPwdError && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[var(--danger-bg)] border border-[var(--danger)]/20 text-xs text-[var(--danger)]">
+              {resetPwdError}
+            </div>
+          )}
+          <Field label="New Password" required>
+            <Input
+              type="password"
+              value={resetPwdValue}
+              onChange={(e) => setResetPwdValue(e.target.value)}
+              placeholder="At least 6 characters"
+              required
+            />
+          </Field>
+        </form>
+      </Modal>
     </div>
   );
 };
