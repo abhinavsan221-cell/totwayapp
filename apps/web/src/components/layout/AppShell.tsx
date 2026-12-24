@@ -1,0 +1,957 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Building2,
+  CalendarDays,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CornerDownLeft,
+  FileText,
+  Info,
+  LayoutDashboard,
+  LayoutGrid,
+  LogOut,
+  MessageCircle,
+  Moon,
+  Package,
+  PanelLeftOpen,
+  Phone,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
+import { formatINR } from '@totway/shared';
+import { useStudio, type NavSection, type ToastItem } from '../../store/StudioContext';
+import {
+  BOOKING_STATUS_META,
+  formatDateDisplay,
+  getInitials,
+  PAYMENT_STATUS_META,
+} from '../../utils/formatters';
+import { Badge } from '../ui/Primitives';
+
+interface NavItemConfig {
+  id: NavSection;
+  label: string;
+  mobileTitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+/**
+ * Clean 8-item everyday studio navigation — zero clutter, zero dev jargon.
+ * Offers live inside Packages, Payments live inside Invoices, Drive Folders live inside Customers.
+ */
+const NAV_ITEMS: NavItemConfig[] = [
+  { id: 'dashboard', label: 'Dashboard', mobileTitle: 'Dashboard', icon: LayoutDashboard },
+  { id: 'bookings', label: 'Bookings', mobileTitle: 'Bookings', icon: CalendarDays },
+  { id: 'customers', label: 'Customers', mobileTitle: 'Customers', icon: Users },
+  { id: 'hospitals', label: 'Hospitals', mobileTitle: 'Hospitals', icon: Building2 },
+  { id: 'packages', label: 'Packages', mobileTitle: 'Packages', icon: Package },
+  { id: 'invoices', label: 'Invoices', mobileTitle: 'Invoices', icon: FileText },
+  { id: 'whatsapp', label: 'WhatsApp', mobileTitle: 'WhatsApp', icon: MessageCircle },
+  { id: 'settings', label: 'Settings', mobileTitle: 'Settings', icon: Settings },
+];
+
+const MOBILE_PRIMARY_TABS: NavSection[] = ['dashboard', 'bookings', 'customers', 'invoices'];
+
+const MORE_SHEET_ITEMS: {
+  id: NavSection;
+  title: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'hospitals', title: 'Hospitals', subtitle: 'Shoots & dates by hospital', icon: Building2 },
+  { id: 'packages', title: 'Packages & Offers', subtitle: 'Rates, discounts & coupons', icon: Package },
+  { id: 'whatsapp', title: 'WhatsApp', subtitle: 'Send messages & connect', icon: MessageCircle },
+  { id: 'settings', title: 'Settings', subtitle: 'Studio, GST, invoice & slots', icon: Settings },
+];
+
+const SIDEBAR_STORAGE_KEY = 'totway_sidebar_collapsed_v1';
+
+function normalizeNav(nav: NavSection): NavSection {
+  if (nav === 'offers') return 'packages';
+  if (nav === 'payments') return 'invoices';
+  if (nav === 'galleries') return 'customers';
+  return nav;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Toast Notification Stack                                                    */
+/* -------------------------------------------------------------------------- */
+
+const TOAST_TONE_STYLES: Record<
+  ToastItem['tone'],
+  { icon: React.ComponentType<{ className?: string }>; iconClass: string; borderClass: string }
+> = {
+  success: {
+    icon: CheckCircle2,
+    iconClass: 'text-[var(--success)]',
+    borderClass: 'border-l-[var(--success)]',
+  },
+  info: {
+    icon: Info,
+    iconClass: 'text-[var(--primary)]',
+    borderClass: 'border-l-[var(--primary)]',
+  },
+  warning: {
+    icon: AlertTriangle,
+    iconClass: 'text-[var(--warning)]',
+    borderClass: 'border-l-[var(--warning)]',
+  },
+  danger: {
+    icon: AlertCircle,
+    iconClass: 'text-[var(--danger)]',
+    borderClass: 'border-l-[var(--danger)]',
+  },
+};
+
+export const ToastStack: React.FC = () => {
+  const { toasts, dismissToast } = useStudio();
+  if (toasts.length === 0) return null;
+
+  return (
+    <div
+      aria-live="polite"
+      className="fixed bottom-24 md:bottom-5 right-4 left-4 sm:left-auto sm:w-96 z-[70] flex flex-col gap-2 pointer-events-none no-print"
+    >
+      {toasts.map((toast) => {
+        const meta = TOAST_TONE_STYLES[toast.tone];
+        const Icon = meta.icon;
+        return (
+          <div
+            key={toast.id}
+            role="status"
+            className={`pointer-events-auto flex items-start gap-3 px-4 py-3 rounded-2xl bg-[var(--card)] border border-[var(--border)] border-l-4 ${meta.borderClass} shadow-[var(--shadow-float)]`}
+          >
+            <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${meta.iconClass}`} />
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-medium text-[var(--fg)] leading-snug">{toast.title}</div>
+              {toast.description && (
+                <p className="text-xs text-[var(--fg-muted)] mt-0.5 leading-relaxed">
+                  {toast.description}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => dismissToast(toast.id)}
+              aria-label="Dismiss"
+              className="h-7 w-7 -mr-1.5 -mt-1 rounded-lg flex items-center justify-center text-[var(--fg-subtle)] hover:text-[var(--fg)] hover:bg-[var(--secondary)] cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* Clean Quick Search Modal (Ctrl+K)                                           */
+/* -------------------------------------------------------------------------- */
+
+interface SearchEntry {
+  key: string;
+  group: 'Bookings' | 'Customers' | 'Invoices' | 'Hospitals';
+  title: string;
+  subtitle: string;
+  meta?: string;
+  badgeLabel?: string;
+  badgeTone?: 'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'info' | 'whatsapp';
+  onSelect: () => void;
+  quickCallHref?: string;
+  onQuickWhatsApp?: () => void;
+}
+
+const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+  const {
+    state,
+    setActiveNav,
+    openEditBookingModal,
+    openInvoicePreview,
+    openWhatsAppComposer,
+  } = useStudio();
+
+  const [query, setQuery] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    setSelectedIndex(0);
+    const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+
+  const hospitalById = useMemo(
+    () => new Map(state.hospitals.map((h) => [h.id, h])),
+    [state.hospitals]
+  );
+  const customerById = useMemo(
+    () => new Map(state.customers.map((c) => [c.id, c])),
+    [state.customers]
+  );
+  const bookingById = useMemo(
+    () => new Map(state.bookings.map((b) => [b.id, b])),
+    [state.bookings]
+  );
+  const invoiceByBookingId = useMemo(
+    () => new Map(state.invoices.map((inv) => [inv.bookingId, inv])),
+    [state.invoices]
+  );
+
+  const entries = useMemo<SearchEntry[]>(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      return state.bookings.slice(0, 5).map((b) => {
+        const cust = customerById.get(b.customerId);
+        const hosp = hospitalById.get(b.hospitalId);
+        const inv = invoiceByBookingId.get(b.id);
+        const sm = BOOKING_STATUS_META[b.status];
+        return {
+          key: `recent-${b.id}`,
+          group: 'Bookings',
+          title: `${cust?.name ?? 'Customer'} · ${b.bookingCode}`,
+          subtitle: `${formatDateDisplay(b.shootDate)} at ${b.shootTime} · ${hosp?.name ?? inv?.snapshot.hospitalName ?? 'Hospital'}`,
+          meta: formatINR(b.finalAmountPaise),
+          badgeLabel: sm.label,
+          badgeTone: sm.tone,
+          onSelect: () => {
+            onClose();
+            openEditBookingModal(b.id);
+          },
+        };
+      });
+    }
+
+    const bookings: SearchEntry[] = state.bookings
+      .filter((b) => {
+        const cust = customerById.get(b.customerId);
+        const hosp = hospitalById.get(b.hospitalId);
+        const inv = invoiceByBookingId.get(b.id);
+        return `${b.bookingCode} ${cust?.name ?? ''} ${cust?.whatsappNumber ?? ''} ${b.babyName ?? ''} ${hosp?.name ?? inv?.snapshot.hospitalName ?? ''}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .slice(0, 5)
+      .map((b) => {
+        const cust = customerById.get(b.customerId);
+        const hosp = hospitalById.get(b.hospitalId);
+        const inv = invoiceByBookingId.get(b.id);
+        const sm = BOOKING_STATUS_META[b.status];
+        return {
+          key: `bk-${b.id}`,
+          group: 'Bookings',
+          title: `${cust?.name ?? 'Customer'} · ${b.bookingCode}`,
+          subtitle: `${formatDateDisplay(b.shootDate)} · ${b.shootTime} · ${hosp?.name ?? inv?.snapshot.hospitalName ?? 'Hospital'}`,
+          meta: formatINR(b.finalAmountPaise),
+          badgeLabel: sm.label,
+          badgeTone: sm.tone,
+          onSelect: () => {
+            onClose();
+            openEditBookingModal(b.id);
+          },
+        };
+      });
+
+    const customers: SearchEntry[] = state.customers
+      .filter((c) =>
+        `${c.name} ${c.whatsappNumber} ${c.babyName ?? ''}`.toLowerCase().includes(q)
+      )
+      .slice(0, 5)
+      .map((c) => ({
+        key: `cust-${c.id}`,
+        group: 'Customers',
+        title: c.babyName ? `${c.name} (${c.babyName})` : c.name,
+        subtitle: c.whatsappNumber,
+        quickCallHref: `tel:${c.whatsappNumber.replace(/\s+/g, '')}`,
+        onQuickWhatsApp: () => {
+          onClose();
+          openWhatsAppComposer({ customerId: c.id, eventKey: 'booking_confirmation' });
+        },
+        onSelect: () => {
+          setActiveNav('customers');
+          onClose();
+        },
+      }));
+
+    const invoices: SearchEntry[] = state.invoices
+      .filter((inv) =>
+        `${inv.invoiceNumber} ${inv.snapshot.customerName} ${inv.snapshot.bookingCode}`
+          .toLowerCase()
+          .includes(q)
+      )
+      .slice(0, 4)
+      .map((inv) => {
+        const isCancelled = bookingById.get(inv.bookingId)?.status === 'cancelled';
+        const pm = PAYMENT_STATUS_META[inv.status];
+        return {
+          key: `inv-${inv.id}`,
+          group: 'Invoices',
+          title: `${inv.invoiceNumber} · ${inv.snapshot.customerName}`,
+          subtitle: inv.snapshot.packageName,
+          meta: formatINR(inv.finalAmountPaise),
+          badgeLabel: isCancelled ? 'Cancelled' : pm.label,
+          badgeTone: isCancelled ? 'danger' : pm.tone,
+          onSelect: () => {
+            onClose();
+            openInvoicePreview(inv.id);
+          },
+        };
+      });
+
+    const hospitals: SearchEntry[] = state.hospitals
+      .filter((h) => `${h.name} ${h.areaCity}`.toLowerCase().includes(q))
+      .slice(0, 4)
+      .map((h) => ({
+        key: `hosp-${h.id}`,
+        group: 'Hospitals',
+        title: h.name,
+        subtitle: h.areaCity,
+        onSelect: () => {
+          setActiveNav('hospitals');
+          onClose();
+        },
+      }));
+
+    return [...bookings, ...customers, ...invoices, ...hospitals];
+  }, [
+    bookingById,
+    customerById,
+    hospitalById,
+    invoiceByBookingId,
+    onClose,
+    openEditBookingModal,
+    openInvoicePreview,
+    openWhatsAppComposer,
+    query,
+    setActiveNav,
+    state.bookings,
+    state.customers,
+    state.hospitals,
+    state.invoices,
+  ]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
+  if (!open) return null;
+
+  const groups: SearchEntry['group'][] = ['Bookings', 'Customers', 'Invoices', 'Hospitals'];
+  let idx = -1;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-6 pt-6 sm:pt-[10vh] no-print"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+        else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setSelectedIndex((p) => (entries.length ? (p + 1) % entries.length : 0));
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setSelectedIndex((p) => (entries.length ? (p - 1 + entries.length) % entries.length : 0));
+        } else if (e.key === 'Enter' && entries[selectedIndex]) {
+          e.preventDefault();
+          entries[selectedIndex]!.onSelect();
+        }
+      }}
+    >
+      <div className="fixed inset-0 bg-[#190F0A]/50 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="relative z-10 w-full max-w-xl max-h-[80dvh] flex flex-col bg-[var(--card)] border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden">
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border)] shrink-0">
+          <Search className="w-4 h-4 text-[var(--primary)] shrink-0" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search customer, phone, booking ID, or hospital..."
+            className="flex-1 min-w-0 bg-transparent text-base sm:text-sm text-[var(--fg)] placeholder:text-[var(--fg-subtle)] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close search"
+            className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--fg-muted)] hover:bg-[var(--secondary)] cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
+          {entries.length === 0 ? (
+            <div className="py-10 text-center text-sm text-[var(--fg-muted)]">
+              No matching results found.
+            </div>
+          ) : (
+            groups.map((g) => {
+              const list = entries.filter((e) => e.group === g);
+              if (list.length === 0) return null;
+              return (
+                <div key={g}>
+                  <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--fg-subtle)]">
+                    {g}
+                  </div>
+                  <div className="space-y-1">
+                    {list.map((item) => {
+                      idx += 1;
+                      const active = idx === selectedIndex;
+                      const current = idx;
+                      return (
+                        <div
+                          key={item.key}
+                          onMouseEnter={() => setSelectedIndex(current)}
+                          className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition-colors ${
+                            active ? 'bg-[var(--primary)]/10' : 'hover:bg-[var(--secondary)]/70'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={item.onSelect}
+                            className="flex-1 min-w-0 text-left cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-sm font-medium text-[var(--fg)] truncate">
+                                {item.title}
+                              </span>
+                              {item.badgeLabel && (
+                                <Badge tone={item.badgeTone ?? 'neutral'}>{item.badgeLabel}</Badge>
+                              )}
+                            </div>
+                            <div className="text-xs text-[var(--fg-muted)] truncate mt-0.5">
+                              {item.subtitle}
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {item.meta && (
+                              <span className="text-xs font-semibold tabular-nums text-[var(--fg)]">
+                                {item.meta}
+                              </span>
+                            )}
+                            {item.quickCallHref && (
+                              <a
+                                href={item.quickCallHref}
+                                onClick={(e) => e.stopPropagation()}
+                                className="h-8 w-8 rounded-lg bg-[var(--secondary)] text-[var(--fg)] flex items-center justify-center"
+                              >
+                                <Phone className="w-3.5 h-3.5 text-[var(--primary)]" />
+                              </a>
+                            )}
+                            {item.onQuickWhatsApp && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  item.onQuickWhatsApp?.();
+                                }}
+                                className="h-8 w-8 rounded-lg bg-[var(--whatsapp)]/12 text-[var(--whatsapp)] flex items-center justify-center cursor-pointer"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <ArrowRight className="w-3.5 h-3.5 text-[var(--fg-subtle)]" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="hidden sm:flex items-center justify-between px-4 py-2 bg-[var(--sidebar)] border-t border-[var(--border)] text-[11px] text-[var(--fg-subtle)] shrink-0">
+          <span>Use ↑↓ to browse</span>
+          <span className="inline-flex items-center gap-1">
+            <CornerDownLeft className="w-3 h-3" /> Enter to open
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* Permanently Pinned Adaptive AppShell (Zero Taskbar Scrolling Bug!)          */
+/* -------------------------------------------------------------------------- */
+
+export interface AppShellProps {
+  children: React.ReactNode;
+}
+
+export const AppShell: React.FC<AppShellProps> = ({ children }) => {
+  const {
+    admin,
+    theme,
+    toggleTheme,
+    activeNav,
+    setActiveNav,
+    state,
+    openNewBookingModal,
+    logout,
+  } = useStudio();
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [tabletDrawerOpen, setTabletDrawerOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const currentPrimaryNav = normalizeNav(activeNav);
+
+  const logoSrc =
+    theme === 'dark' ? './assets/totway-logo-light.png' : './assets/totway-logo-dark.png';
+
+  const currentNavItem = useMemo(
+    () => NAV_ITEMS.find((item) => item.id === currentPrimaryNav) ?? NAV_ITEMS[0]!,
+    [currentPrimaryNav]
+  );
+
+  const isMoreTabActive =
+    moreSheetOpen || !MOBILE_PRIMARY_TABS.includes(currentPrimaryNav);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, String(sidebarCollapsed));
+    } catch {
+      // ignore
+    }
+  }, [sidebarCollapsed]);
+
+  // Reset only the inner main scroll area when switching sections
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeNav]);
+
+  // Global Ctrl+K shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setMoreSheetOpen(false);
+        setTabletDrawerOpen(false);
+        setSearchOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setMoreSheetOpen(false);
+        setTabletDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleNavigate = (nav: NavSection) => {
+    setActiveNav(nav);
+    setMoreSheetOpen(false);
+    setTabletDrawerOpen(false);
+  };
+
+  const renderSidebarNavList = (collapsed: boolean) => (
+    <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-2.5 py-4 space-y-1">
+      {NAV_ITEMS.map((item) => {
+        const Icon = item.icon;
+        const isActive = currentPrimaryNav === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => handleNavigate(item.id)}
+            title={collapsed ? item.label : undefined}
+            aria-current={isActive ? 'page' : undefined}
+            className={`w-full flex items-center ${
+              collapsed ? 'justify-center px-0 h-11' : 'gap-3 px-3.5 h-10'
+            } rounded-xl text-sm transition-all duration-150 cursor-pointer ${
+              isActive
+                ? 'bg-[var(--primary)]/12 text-[var(--primary)] font-medium'
+                : 'text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--sidebar-hover)]'
+            }`}
+          >
+            <Icon className="w-[18px] h-[18px] shrink-0" />
+            {!collapsed && <span className="truncate">{item.label}</span>}
+          </button>
+        );
+      })}
+    </nav>
+  );
+
+  const renderSidebarFooter = (collapsed: boolean) => (
+    <div className="p-3 border-t border-[var(--border)] shrink-0">
+      {collapsed ? (
+        <div className="flex flex-col items-center gap-2">
+          <div className="h-9 w-9 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-xs font-semibold flex items-center justify-center">
+            {getInitials(admin?.name ?? 'Admin')}
+          </div>
+          <button
+            type="button"
+            onClick={logout}
+            title="Sign out"
+            aria-label="Sign out"
+            className="h-9 w-9 rounded-xl flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-bg)] cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2.5 px-2 py-1.5">
+          <div className="h-8 w-8 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-xs font-semibold flex items-center justify-center shrink-0">
+            {getInitials(admin?.name ?? 'Admin')}
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="text-xs font-medium text-[var(--fg)] truncate">
+              {admin?.name ?? 'Studio Admin'}
+            </div>
+            <div className="text-[11px] text-[var(--fg-subtle)] truncate">{admin?.email}</div>
+          </div>
+          <button
+            type="button"
+            onClick={logout}
+            title="Sign out"
+            aria-label="Sign out"
+            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-bg)] cursor-pointer shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    /* Locked h-dvh shell: Sidebar, Top Bar, and Mobile Bottom Bar NEVER scroll! */
+    <div className="h-dvh w-full overflow-hidden bg-[var(--bg)] text-[var(--fg)] flex">
+      {/* Desktop Permanently Pinned Sidebar (>= 1024px) */}
+      <aside
+        className={`hidden lg:flex flex-col h-full shrink-0 bg-[var(--sidebar)] border-r border-[var(--border)] transition-[width] duration-200 ease-out no-print ${
+          sidebarCollapsed ? 'w-[76px]' : 'w-[244px]'
+        }`}
+      >
+        <div
+          className={`h-16 flex items-center border-b border-[var(--border)] shrink-0 ${
+            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => handleNavigate('dashboard')}
+            className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left"
+          >
+            <img
+              src={logoSrc}
+              alt={state.settings.business.name}
+              className={`object-contain shrink-0 ${sidebarCollapsed ? 'h-8 w-8' : 'h-9 w-auto'}`}
+            />
+            {!sidebarCollapsed && (
+              <span className="font-heading text-base font-medium text-[var(--fg)] truncate">
+                {state.settings.business.name}
+              </span>
+            )}
+          </button>
+
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              aria-label="Collapse sidebar"
+              className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--sidebar-hover)] cursor-pointer shrink-0"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {sidebarCollapsed && (
+          <div className="flex justify-center pt-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              aria-label="Expand sidebar"
+              className="h-8 w-10 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--sidebar-hover)] cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {renderSidebarNavList(sidebarCollapsed)}
+        {renderSidebarFooter(sidebarCollapsed)}
+      </aside>
+
+      {/* Tablet Permanently Pinned Icon Rail (768px - 1023px) */}
+      <aside className="hidden md:flex lg:hidden flex-col h-full w-[76px] shrink-0 bg-[var(--sidebar)] border-r border-[var(--border)] no-print">
+        <div className="h-16 flex items-center justify-center border-b border-[var(--border)] shrink-0">
+          <button
+            type="button"
+            onClick={() => setTabletDrawerOpen(true)}
+            aria-label="Open menu"
+            className="h-10 w-10 rounded-xl flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--sidebar-hover)] cursor-pointer"
+          >
+            <PanelLeftOpen className="w-5 h-5" />
+          </button>
+        </div>
+        {renderSidebarNavList(true)}
+        {renderSidebarFooter(true)}
+      </aside>
+
+      {/* Tablet Slide-Over Drawer */}
+      {tabletDrawerOpen && (
+        <div className="hidden md:flex lg:hidden fixed inset-0 z-50 no-print">
+          <div
+            className="fixed inset-0 bg-[#190F0A]/45 backdrop-blur-[2px]"
+            onClick={() => setTabletDrawerOpen(false)}
+          />
+          <aside className="relative z-10 w-[260px] h-full bg-[var(--sidebar)] border-r border-[var(--border)] shadow-2xl flex flex-col">
+            <div className="h-16 flex items-center justify-between px-4 border-b border-[var(--border)] shrink-0">
+              <div className="flex items-center gap-2.5">
+                <img src={logoSrc} alt={state.settings.business.name} className="h-9 w-auto object-contain" />
+                <span className="font-heading text-base text-[var(--fg)]">{state.settings.business.name}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTabletDrawerOpen(false)}
+                aria-label="Close menu"
+                className="h-9 w-9 rounded-full flex items-center justify-center text-[var(--fg-muted)] hover:bg-[var(--sidebar-hover)] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {renderSidebarNavList(false)}
+            {renderSidebarFooter(false)}
+          </aside>
+        </div>
+      )}
+
+      {/* Right Column: Fixed Header + Independently Scrollable Main + Fixed Mobile Bottom Bar */}
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+        {/* Desktop & Tablet Permanently Pinned Top Bar (>= 768px) */}
+        <header className="hidden md:flex shrink-0 z-30 h-16 px-6 lg:px-8 items-center justify-between gap-4 bg-[var(--bg)] border-b border-[var(--border)] no-print">
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="w-full max-w-sm h-10 px-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)]/50 text-sm text-[var(--fg-subtle)] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Search className="w-4 h-4 text-[var(--primary)] shrink-0" />
+              <span className="truncate">Search customer, phone, booking...</span>
+            </span>
+          </button>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              title={theme === 'light' ? 'Dark Mode' : 'Light Mode'}
+              className="h-10 w-10 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)]/50 text-[var(--fg-muted)] hover:text-[var(--fg)] flex items-center justify-center cursor-pointer"
+            >
+              {theme === 'light' ? <Moon className="w-[18px] h-[18px]" /> : <Sun className="w-[18px] h-[18px]" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openNewBookingModal()}
+              className="h-10 px-4 rounded-full bg-[var(--primary)] text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] text-sm font-medium inline-flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 stroke-[2.25]" />
+              <span>New Booking</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Permanently Pinned Compact Top Bar (< 768px) */}
+        <header className="flex md:hidden shrink-0 z-30 h-14 px-3.5 items-center justify-between gap-2 bg-[var(--bg)] border-b border-[var(--border)] no-print">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => handleNavigate('dashboard')}
+              className="shrink-0 flex items-center"
+            >
+              <img src={logoSrc} alt="Totway" className="h-7 w-auto object-contain" />
+            </button>
+            <span className="h-4 w-px bg-[var(--border)] shrink-0" />
+            <span className="font-heading text-base font-medium text-[var(--fg)] truncate">
+              {currentNavItem.mobileTitle}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search"
+              className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+            >
+              <Search className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+            >
+              {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+            </button>
+          </div>
+        </header>
+
+        {/* ONLY THIS CONTAINER SCROLLS — Sidebar, Header & Bottom Taskbar stay 100% pinned! */}
+        <main
+          ref={mainScrollRef}
+          className="flex-1 min-w-0 overflow-y-auto overflow-x-clip overscroll-y-contain"
+        >
+          <div className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-24 md:pb-10">
+            {children}
+          </div>
+        </main>
+
+        {/* Mobile Permanently Pinned 5-Tab Bottom Taskbar (< 768px) */}
+        <nav
+          aria-label="Mobile navigation"
+          className="md:hidden shrink-0 z-40 bg-[var(--card)] border-t border-[var(--border)] px-1.5 pt-1 pb-safe no-print"
+        >
+          <div className="grid grid-cols-5 gap-0.5 max-w-lg mx-auto">
+            {(
+              [
+                { id: 'dashboard' as const, label: 'Home', icon: LayoutDashboard },
+                { id: 'bookings' as const, label: 'Bookings', icon: CalendarDays },
+                { id: 'customers' as const, label: 'Customers', icon: Users },
+                { id: 'invoices' as const, label: 'Invoices', icon: FileText },
+              ]
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const isActive = !moreSheetOpen && currentPrimaryNav === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleNavigate(tab.id)}
+                  className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
+                    isActive ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
+                  }`}
+                >
+                  {isActive && (
+                    <span className="absolute top-0.5 h-0.5 w-7 rounded-full bg-[var(--primary)]" />
+                  )}
+                  <Icon className="w-5 h-5" />
+                  <span className="text-[10px] font-medium leading-tight">{tab.label}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => setMoreSheetOpen((v) => !v)}
+              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
+                isMoreTabActive ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
+              }`}
+            >
+              {isMoreTabActive && (
+                <span className="absolute top-0.5 h-0.5 w-7 rounded-full bg-[var(--primary)]" />
+              )}
+              <LayoutGrid className="w-5 h-5" />
+              <span className="text-[10px] font-medium leading-tight">More</span>
+            </button>
+          </div>
+        </nav>
+      </div>
+
+      {/* Mobile Floating "+ New Booking" Button (stays pinned above bottom taskbar) */}
+      {!moreSheetOpen && !searchOpen && (
+        <button
+          type="button"
+          onClick={() => openNewBookingModal()}
+          aria-label="New booking"
+          className="md:hidden fixed bottom-20 right-4 z-30 min-h-[48px] px-4 rounded-full bg-[var(--primary)] text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] active:scale-95 text-sm font-semibold inline-flex items-center gap-1.5 shadow-[0_10px_28px_-4px_rgba(168,124,81,0.55)] cursor-pointer no-print"
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>New Booking</span>
+        </button>
+      )}
+
+      {/* Clean Mobile "More" Bottom Sheet (only 4 items + Sign Out) */}
+      {moreSheetOpen && (
+        <div className="md:hidden fixed inset-0 z-50 flex items-end no-print">
+          <div
+            className="fixed inset-0 bg-[#190F0A]/50 backdrop-blur-[2px]"
+            onClick={() => setMoreSheetOpen(false)}
+          />
+          <div className="relative z-10 w-full bg-[var(--bg)] border-t border-[var(--border)] rounded-t-3xl shadow-2xl overflow-hidden">
+            <div className="pt-2.5 pb-3 px-5 bg-[var(--card)] border-b border-[var(--border)]">
+              <div className="w-10 h-1 rounded-full bg-[var(--border)] mx-auto mb-3" />
+              <div className="flex items-center justify-between">
+                <h2 className="font-heading text-xl text-[var(--fg)]">More</h2>
+                <button
+                  type="button"
+                  onClick={() => setMoreSheetOpen(false)}
+                  className="h-9 w-9 rounded-full flex items-center justify-center text-[var(--fg-muted)] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 space-y-3 pb-safe">
+              <div className="grid grid-cols-2 gap-2.5">
+                {MORE_SHEET_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = currentPrimaryNav === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleNavigate(item.id)}
+                      className={`p-3.5 rounded-2xl border text-left flex flex-col gap-2 cursor-pointer ${
+                        isActive
+                          ? 'bg-[var(--primary)]/12 border-[var(--primary)]/35'
+                          : 'bg-[var(--card)] border-[var(--border)]'
+                      }`}
+                    >
+                      <div className="h-9 w-9 rounded-xl bg-[var(--secondary)] text-[var(--primary)] flex items-center justify-center">
+                        <Icon className="w-[18px] h-[18px]" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-medium text-[var(--fg)]">{item.title}</div>
+                        <div className="text-xs text-[var(--fg-muted)] mt-0.5">{item.subtitle}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreSheetOpen(false);
+                  logout();
+                }}
+                className="w-full min-h-[46px] rounded-2xl bg-[var(--card)] border border-[var(--border)] text-sm font-medium text-[var(--danger)] flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <QuickSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <ToastStack />
+    </div>
+  );
+};

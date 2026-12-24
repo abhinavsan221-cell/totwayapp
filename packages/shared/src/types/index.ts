@@ -1,0 +1,332 @@
+export type BookingStatus =
+  | 'booked'
+  | 'shoot_done'
+  | 'editing'
+  | 'delivered'
+  | 'completed'
+  | 'cancelled';
+
+export type PaymentStatus = 'unpaid' | 'partial' | 'paid';
+
+export type PaymentMethod = 'upi' | 'cash' | 'bank_transfer' | 'card';
+
+export type PaymentType = 'advance' | 'installment' | 'final';
+
+export type GstMode = 'exclusive' | 'inclusive';
+
+export type GstType = 'cgst_sgst' | 'igst';
+
+export type OfferType = 'coupon' | 'seasonal' | 'package_specific' | 'general';
+
+export type DiscountType = 'fixed' | 'percentage';
+
+export type WhatsAppProviderMode =
+  | 'baileys_bridge'
+  | 'meta_cloud_api'
+  | 'wa_me_fallback';
+
+export type WhatsAppEventKey =
+  | 'booking_confirmation'
+  | 'invoice_delivery'
+  | 'payment_confirmation'
+  | 'shoot_reminder'
+  | 'gallery_ready'
+  | 'payment_reminder';
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  name: string;
+  role: 'admin';
+  lastLoginAt: string;
+}
+
+export interface Hospital {
+  id: string;
+  name: string;
+  address: string;
+  areaCity: string;
+  contactPerson?: string;
+  contactPhone?: string;
+  notes?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  whatsappNumber: string;
+  alternatePhone?: string;
+  email?: string;
+  babyName?: string;
+  babyPhotoUrl?: string;
+  primaryHospitalId?: string;
+  /** STRICTLY INTERNAL ADMIN-ONLY. Never rendered on PDFs or WhatsApp messages. */
+  driveFolderUrl?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudioPackage {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  originalPricePaise: number;
+  offerPricePaise: number;
+  gstRateOverride?: number | null;
+  includedServices: string[];
+  imageUrl?: string;
+  isActive: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Offer {
+  id: string;
+  title: string;
+  code?: string;
+  offerType: OfferType;
+  discountType: DiscountType;
+  /** Paise when discountType === 'fixed'; whole/decimal percentage (0-100) when 'percentage' */
+  discountValue: number;
+  applicablePackageId?: string | null;
+  startsAt?: string;
+  expiresAt?: string;
+  maxUses?: number | null;
+  currentUses: number;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface Booking {
+  id: string;
+  bookingCode: string;
+  customerId: string;
+  hospitalId: string;
+  packageId: string;
+  offerId?: string | null;
+  offerCodeApplied?: string;
+  shootDate: string; // YYYY-MM-DD
+  shootTime: string; // e.g. "10:00 AM"
+  status: BookingStatus;
+  babyName?: string;
+  babyPhotoUrl?: string;
+  /** STRICTLY INTERNAL ADMIN-ONLY. Never exposed to client, PDF, or WhatsApp. */
+  driveFolderUrl?: string;
+  originalPricePaise: number;
+  packageOfferPricePaise: number;
+  customPriceOverridePaise?: number | null;
+  discountAmountPaise: number;
+  taxableAmountPaise: number;
+  gstEnabled: boolean;
+  gstMode: GstMode;
+  gstType: GstType;
+  gstRate: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  finalAmountPaise: number;
+  amountPaidPaise: number;
+  balanceDuePaise: number;
+  paymentStatus: PaymentStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Immutable client-safe invoice snapshot saved in D1 (no PDF stored in R2).
+ * Notice: driveFolderUrl is intentionally absent from this type by design.
+ */
+export interface InvoiceSnapshot {
+  businessName: string;
+  businessTagline?: string;
+  businessLogoUrl?: string;
+  businessAddress: string;
+  businessPhone: string;
+  businessEmail?: string;
+  businessWebsite?: string;
+  gstin?: string;
+  sacCode?: string;
+  stateName?: string;
+  stateCode?: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  babyName?: string;
+  showHospitalOnInvoice: boolean;
+  hospitalName: string;
+  hospitalAddress: string;
+  bookingCode: string;
+  shootDate: string;
+  shootTime: string;
+  packageName: string;
+  packageDescription: string;
+  includedServices: string[];
+  originalPricePaise: number;
+  packageOfferPricePaise: number;
+  customPriceOverridePaise?: number | null;
+  offerLabel?: string;
+  discountAmountPaise: number;
+  taxableAmountPaise: number;
+  gstEnabled: boolean;
+  gstMode: GstMode;
+  gstType: GstType;
+  gstRate: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  finalAmountPaise: number;
+  paymentInstructions: string;
+  upiId?: string;
+  upiPayeeName?: string;
+  showUpiQr: boolean;
+  bankDetails?: string;
+  invoiceFooter: string;
+  termsAndConditions: string;
+  accentColor: string;
+}
+
+export interface Invoice {
+  id: string;
+  invoiceNumber: string;
+  bookingId: string;
+  customerId: string;
+  issuedAt: string;
+  snapshot: InvoiceSnapshot;
+  finalAmountPaise: number;
+  amountPaidPaise: number;
+  balanceDuePaise: number;
+  status: PaymentStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Payment {
+  id: string;
+  bookingId: string;
+  invoiceId: string;
+  customerId: string;
+  amountPaise: number;
+  paymentMethod: PaymentMethod;
+  referenceNo?: string;
+  paymentType: PaymentType;
+  paidAt: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface WhatsAppTemplate {
+  id: string;
+  eventKey: WhatsAppEventKey;
+  title: string;
+  description: string;
+  bodyTemplate: string;
+  attachInvoicePdf: boolean;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface WhatsAppLog {
+  id: string;
+  bookingId?: string;
+  customerId: string;
+  eventKey: WhatsAppEventKey;
+  recipientPhone: string;
+  messageBody: string;
+  attachedPdf: boolean;
+  invoiceNumber?: string;
+  providerMode: WhatsAppProviderMode;
+  status: 'sent' | 'opened_wa_me' | 'failed';
+  providerMessageId?: string;
+  errorMessage?: string;
+  sentAt: string;
+}
+
+export interface WhatsAppBridgeStatus {
+  state: 'connected' | 'qr_ready' | 'connecting' | 'disconnected';
+  connectedPhone?: string;
+  pushName?: string;
+  qrDataUrl?: string;
+  lastCheckedAt: string;
+}
+
+export interface AppSettings {
+  business: {
+    name: string;
+    tagline: string;
+    logoLightUrl: string;
+    logoDarkUrl: string;
+    logoOriginalUrl: string;
+    phone: string;
+    email: string;
+    address: string;
+    website: string;
+    currencySymbol: string;
+  };
+  pricing: {
+    allowCustomBookingOverride: boolean;
+    showOriginalStrikePrice: boolean;
+    defaultIncludedServicesPresets: string[];
+  };
+  gst: {
+    enabled: boolean;
+    defaultRate: number;
+    mode: GstMode;
+    type: GstType;
+    gstin: string;
+    sacCode: string;
+    stateName: string;
+    stateCode: string;
+  };
+  invoice: {
+    prefix: string;
+    nextSequenceNumber: number;
+    accentColor: string;
+    showHospitalDetails: boolean;
+    showUpiQr: boolean;
+    footerNote: string;
+    termsAndConditions: string;
+  };
+  whatsapp: {
+    providerMode: WhatsAppProviderMode;
+    manualTriggerOnly: true;
+    bridgeUrl: string;
+    bridgeSecretConfigured: boolean;
+    metaPhoneNumberId: string;
+    metaBusinessAccountId: string;
+    metaApiVersion: string;
+    metaAccessTokenConfigured: boolean;
+  };
+  booking: {
+    bookingCodePrefix: string;
+    nextBookingSequence: number;
+    timeSlots: string[];
+    softOverlapWarning: boolean;
+    defaultStatus: BookingStatus;
+  };
+  payments: {
+    acceptedMethods: PaymentMethod[];
+    upiId: string;
+    upiPayeeName: string;
+    bankDetails: string;
+    paymentInstructions: string;
+  };
+  storage: {
+    r2ImagesOnlyEnforced: true;
+    r2MaxImageSizeMb: number;
+    driveRootFolderUrl: string;
+    driveFolderNamingPattern: string;
+    driveApiAutoCreateEnabled: boolean;
+  };
+  security: {
+    adminEmail: string;
+    adminName: string;
+    sessionTimeoutDays: number;
+    themeMode: 'light' | 'dark' | 'system';
+  };
+}

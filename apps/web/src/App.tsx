@@ -1,0 +1,101 @@
+import React, { useEffect, useState } from 'react';
+import { AppShell, ToastStack } from './components/layout/AppShell';
+import { TotwayLogoIntro } from './components/shared/TotwayLogoIntro';
+import { LoginPage } from './features/auth/LoginPage';
+import { BookingFormModal } from './features/bookings/BookingFormModal';
+import { BookingsPage } from './features/bookings/BookingsPage';
+import { CustomersPage } from './features/customers/CustomersPage';
+import { DashboardPage } from './features/dashboard/DashboardPage';
+import { HospitalsPage } from './features/hospitals/HospitalsPage';
+import { InvoicePreviewModal } from './features/invoices/InvoicePreviewModal';
+import { InvoicesPage } from './features/invoices/InvoicesPage';
+import { PackagesPage } from './features/packages/PackagesPage';
+import { SettingsPage } from './features/settings/SettingsPage';
+import { WhatsAppComposerModal } from './features/whatsapp/WhatsAppComposerModal';
+import { WhatsAppPage } from './features/whatsapp/WhatsAppPage';
+import { useStudio, type NavSection } from './store/StudioContext';
+
+const INTRO_SESSION_KEY = 'totway_intro_played_v2';
+
+function renderActiveModule(
+  activeNav: NavSection,
+  onReplayIntro: () => void
+): React.ReactNode {
+  switch (activeNav) {
+    case 'dashboard':
+      return <DashboardPage />;
+    case 'bookings':
+      return <BookingsPage />;
+    case 'customers':
+    case 'galleries':
+      return <CustomersPage initialTab={activeNav === 'galleries' ? 'drive' : 'customers'} />;
+    case 'hospitals':
+      return <HospitalsPage />;
+    case 'packages':
+    case 'offers':
+      return <PackagesPage initialTab={activeNav === 'offers' ? 'offers' : 'packages'} />;
+    case 'invoices':
+    case 'payments':
+      return <InvoicesPage initialTab={activeNav === 'payments' ? 'payments' : 'invoices'} />;
+    case 'whatsapp':
+      return <WhatsAppPage />;
+    case 'settings':
+      return <SettingsPage onReplayIntro={onReplayIntro} />;
+    default:
+      return <DashboardPage />;
+  }
+}
+
+export const App: React.FC = () => {
+  const { admin, activeNav, theme } = useStudio();
+
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(INTRO_SESSION_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const handleIntroComplete = () => {
+    setShowIntro(false);
+    try {
+      sessionStorage.setItem(INTRO_SESSION_KEY, '1');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleReplayIntro = () => {
+    setShowIntro(true);
+  };
+
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#14100D' : '#FAF8F5');
+    }
+  }, [theme]);
+
+  if (!admin) {
+    return (
+      <>
+        {showIntro && <TotwayLogoIntro onComplete={handleIntroComplete} />}
+        <LoginPage onReplayIntro={handleReplayIntro} />
+        <ToastStack />
+      </>
+    );
+  }
+
+  return (
+    <>
+      {showIntro && <TotwayLogoIntro onComplete={handleIntroComplete} />}
+      <AppShell>{renderActiveModule(activeNav, handleReplayIntro)}</AppShell>
+      <BookingFormModal />
+      <InvoicePreviewModal />
+      <WhatsAppComposerModal />
+    </>
+  );
+};
+
+export default App;

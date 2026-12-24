@@ -1,0 +1,387 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Clock,
+  FileText,
+  MessageCircle,
+  Paperclip,
+  RefreshCw,
+  Search,
+  Send,
+  Settings,
+  X,
+} from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import { formatPhoneDisplay, type WhatsAppEventKey } from '@totway/shared';
+import { useStudio } from '../../store/StudioContext';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Input,
+  Select,
+} from '../../components/ui/Primitives';
+import { formatDateDisplay, formatDateTimeDisplay } from '../../utils/formatters';
+
+const MESSAGE_TYPE_LABELS: Record<WhatsAppEventKey, string> = {
+  booking_confirmation: 'Booking Confirmation',
+  invoice_delivery: 'Invoice Delivery',
+  payment_confirmation: 'Payment Confirmation',
+  shoot_reminder: 'Photoshoot Reminder',
+  gallery_ready: 'Photos Ready',
+  payment_reminder: 'Payment Reminder',
+};
+
+export const WhatsAppPage: React.FC = () => {
+  const {
+    state,
+    bridgeStatus,
+    setActiveNav,
+    openWhatsAppComposer,
+    openInvoicePreview,
+    simulateBridgePair,
+    simulateBridgeDisconnect,
+  } = useStudio();
+
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
+    state.customers[0]?.id ?? ''
+  );
+  const [selectedBookingId, setSelectedBookingId] = useState<string>('');
+  const [selectedEventKey, setSelectedEventKey] =
+    useState<WhatsAppEventKey>('booking_confirmation');
+  const [historySearch, setHistorySearch] = useState('');
+
+  // Keep customer & booking auto-synced
+  useEffect(() => {
+    if (state.customers.length === 0) {
+      setSelectedCustomerId('');
+      setSelectedBookingId('');
+      return;
+    }
+    const exists = state.customers.some((c) => c.id === selectedCustomerId);
+    const activeCustId = exists ? selectedCustomerId : state.customers[0]!.id;
+    if (!exists) setSelectedCustomerId(activeCustId);
+
+    const custBookings = state.bookings.filter((b) => b.customerId === activeCustId);
+    if (!custBookings.some((b) => b.id === selectedBookingId)) {
+      setSelectedBookingId(custBookings[0]?.id ?? '');
+    }
+  }, [state.customers, state.bookings, selectedCustomerId, selectedBookingId]);
+
+  const customerBookings = useMemo(
+    () => state.bookings.filter((b) => b.customerId === selectedCustomerId),
+    [state.bookings, selectedCustomerId]
+  );
+
+  const customerMap = useMemo(
+    () => new Map(state.customers.map((c) => [c.id, c])),
+    [state.customers]
+  );
+  const invoiceByNumberMap = useMemo(
+    () => new Map(state.invoices.map((i) => [i.invoiceNumber, i])),
+    [state.invoices]
+  );
+
+  const filteredLogs = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    return state.whatsappLogs
+      .filter((log) => {
+        if (!q) return true;
+        const cust = customerMap.get(log.customerId);
+        return (
+          (cust?.name.toLowerCase().includes(q) ?? false) ||
+          log.recipientPhone.toLowerCase().includes(q) ||
+          log.messageBody.toLowerCase().includes(q) ||
+          (log.invoiceNumber?.toLowerCase().includes(q) ?? false)
+        );
+      })
+      .slice()
+      .sort((a, b) => b.sentAt.localeCompare(a.sentAt));
+  }, [state.whatsappLogs, historySearch, customerMap]);
+
+  const isConnected = bridgeStatus.state === 'connected';
+
+  const handleReviewAndSend = () => {
+    if (!selectedCustomerId) return;
+    openWhatsAppComposer({
+      customerId: selectedCustomerId,
+      bookingId: selectedBookingId || undefined,
+      eventKey: selectedEventKey,
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Calm Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h1 className="font-heading text-2xl sm:text-3xl text-[var(--fg)] tracking-tight leading-tight">
+            WhatsApp
+          </h1>
+          <p className="text-sm text-[var(--fg-muted)] mt-1">
+            Send confirmations, PDF invoices, and reminders to customers.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setActiveNav('settings')}
+          className="self-start sm:self-auto"
+        >
+          <Settings className="w-4 h-4" />
+          Message Templates
+        </Button>
+      </div>
+
+      {/* Connection Status Card */}
+      <Card className="p-5 sm:p-6">
+        {isConnected ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="h-11 w-11 rounded-2xl bg-[var(--whatsapp)]/12 flex items-center justify-center shrink-0">
+                <span className="h-3 w-3 rounded-full bg-[var(--whatsapp)] ring-4 ring-[var(--whatsapp)]/25" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-base font-semibold text-[var(--fg)]">
+                  WhatsApp Connected
+                </div>
+                <div className="text-xs text-[var(--fg-muted)] mt-0.5 tabular-nums truncate">
+                  {bridgeStatus.connectedPhone || state.settings.business.phone}
+                </div>
+              </div>
+            </div>
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={simulateBridgeDisconnect}
+              className="self-start sm:self-auto"
+            >
+              Disconnect / Re-scan QR
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
+            <div className="bg-white p-3.5 rounded-2xl border border-[#E0D9D2] shadow-xs shrink-0">
+              <QRCodeSVG
+                value={bridgeStatus.qrDataUrl || 'totway-studio-whatsapp-qr-connect'}
+                size={140}
+                bgColor="#FFFFFF"
+                fgColor="#190F0A"
+                level="M"
+              />
+            </div>
+
+            <div className="space-y-3 flex-1 text-center sm:text-left">
+              <div>
+                <h2 className="font-heading text-xl text-[var(--fg)]">
+                  Connect Your Studio WhatsApp
+                </h2>
+                <p className="text-xs text-[var(--fg-muted)] mt-1">
+                  Scan this QR code once to send messages and PDF invoices directly.
+                </p>
+              </div>
+              <ol className="text-sm text-[var(--fg)] space-y-1.5 list-decimal list-inside">
+                <li>Open WhatsApp on phone</li>
+                <li>
+                  Tap <strong>Linked Devices</strong> → <strong>Link a Device</strong>
+                </li>
+                <li>Scan this QR code</li>
+              </ol>
+              <div className="pt-1">
+                <Button variant="whatsapp" size="sm" onClick={simulateBridgePair}>
+                  Simulate QR Scan
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {/* Send a Message Card */}
+      <Card className="p-5 sm:p-6 space-y-4">
+        <h2 className="font-heading text-xl text-[var(--fg)]">Send a Message</h2>
+
+        {state.customers.length === 0 ? (
+          <p className="text-sm text-[var(--fg-muted)]">
+            Add a customer or booking first to send a WhatsApp message.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+            <div className="md:col-span-4">
+              <Field label="Customer">
+                <Select
+                  value={selectedCustomerId}
+                  onChange={(e) => setSelectedCustomerId(e.target.value)}
+                >
+                  {state.customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({formatPhoneDisplay(c.whatsappNumber)})
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+
+            <div className="md:col-span-3">
+              <Field label="Booking">
+                <Select
+                  value={selectedBookingId}
+                  onChange={(e) => setSelectedBookingId(e.target.value)}
+                  disabled={customerBookings.length === 0}
+                >
+                  {customerBookings.length === 0 ? (
+                    <option value="">No bookings yet</option>
+                  ) : (
+                    customerBookings.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.bookingCode} · {formatDateDisplay(b.shootDate)}
+                      </option>
+                    ))
+                  )}
+                </Select>
+              </Field>
+            </div>
+
+            <div className="md:col-span-3">
+              <Field label="Message Type">
+                <Select
+                  value={selectedEventKey}
+                  onChange={(e) =>
+                    setSelectedEventKey(e.target.value as WhatsAppEventKey)
+                  }
+                >
+                  {state.templates.map((tpl) => (
+                    <option key={tpl.eventKey} value={tpl.eventKey}>
+                      {MESSAGE_TYPE_LABELS[tpl.eventKey] ?? tpl.title}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+
+            <div className="md:col-span-2">
+              <Button
+                variant="whatsapp"
+                className="w-full"
+                disabled={!selectedCustomerId}
+                onClick={handleReviewAndSend}
+              >
+                <Send className="w-4 h-4" />
+                Review &amp; Send
+              </Button>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {/* Message History */}
+      <section className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="font-heading text-xl text-[var(--fg)]">Message History</h2>
+          {state.whatsappLogs.length > 0 && (
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 text-[var(--fg-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                placeholder="Search customer or message..."
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                className="pl-10 pr-9"
+              />
+              {historySearch && (
+                <button
+                  type="button"
+                  onClick={() => setHistorySearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 h-7 w-7 rounded-md flex items-center justify-center text-[var(--fg-muted)] hover:bg-[var(--secondary)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {filteredLogs.length === 0 ? (
+          <EmptyState
+            icon={<MessageCircle className="w-5 h-5" />}
+            title="No messages sent yet"
+            description={
+              state.whatsappLogs.length === 0
+                ? 'Messages you send to customers will appear here.'
+                : 'No messages matched your search.'
+            }
+          />
+        ) : (
+          <Card className="divide-y divide-[var(--border-subtle)] overflow-hidden">
+            {filteredLogs.map((log) => {
+              const customer = customerMap.get(log.customerId);
+              const linkedInvoice = log.invoiceNumber
+                ? invoiceByNumberMap.get(log.invoiceNumber)
+                : undefined;
+
+              return (
+                <div key={log.id} className="p-4 sm:p-5 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="text-sm font-semibold text-[var(--fg)]">
+                        {customer?.name ?? 'Customer'}
+                      </span>
+                      <span className="text-xs text-[var(--fg-subtle)] tabular-nums">
+                        {formatPhoneDisplay(log.recipientPhone)}
+                      </span>
+                      <Badge tone="neutral">{MESSAGE_TYPE_LABELS[log.eventKey]}</Badge>
+                      {log.attachedPdf && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            linkedInvoice && openInvoicePreview(linkedInvoice.id)
+                          }
+                          disabled={!linkedInvoice}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--primary)]/12 text-[var(--primary)] border border-[var(--primary)]/25 hover:bg-[var(--primary)]/20 transition-colors cursor-pointer disabled:cursor-default"
+                        >
+                          {linkedInvoice ? (
+                            <FileText className="w-3 h-3" />
+                          ) : (
+                            <Paperclip className="w-3 h-3" />
+                          )}
+                          <span>PDF{log.invoiceNumber ? ` · ${log.invoiceNumber}` : ''}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                      <span className="inline-flex items-center gap-1 text-xs text-[var(--fg-subtle)] tabular-nums">
+                        <Clock className="w-3.5 h-3.5" />
+                        {formatDateTimeDisplay(log.sentAt)}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          openWhatsAppComposer({
+                            customerId: log.customerId,
+                            bookingId: log.bookingId,
+                            eventKey: log.eventKey,
+                          })
+                        }
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Resend
+                      </Button>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-[var(--fg-muted)] line-clamp-2 whitespace-pre-line leading-relaxed">
+                    {log.messageBody}
+                  </p>
+                </div>
+              );
+            })}
+          </Card>
+        )}
+      </section>
+    </div>
+  );
+};
