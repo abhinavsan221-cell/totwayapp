@@ -1,5 +1,8 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+
+let openModalCount = 0;
 
 export type ButtonVariant =
   | 'primary'
@@ -216,11 +219,15 @@ export const Modal: React.FC<{
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    openModalCount += 1;
     document.addEventListener('keydown', onKey);
     document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (openModalCount === 0) {
+        document.body.style.overflow = '';
+      }
     };
   }, [open, onClose]);
 
@@ -235,14 +242,19 @@ export const Modal: React.FC<{
           ? 'max-w-4xl'
           : 'max-w-5xl';
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4 no-print">
+  const modalContent = (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      className="fixed inset-0 z-[90] flex items-end md:items-center justify-center p-0 md:p-4 no-print"
+    >
       <div
-        className="fixed inset-0 bg-[#190F0A]/50 backdrop-blur-[2px] totway-backdrop-enter"
+        className="fixed inset-0 bg-[#190F0A]/55 backdrop-blur-[2px] totway-backdrop-enter"
         onClick={onClose}
       />
       <div
-        className={`relative z-10 w-full ${widthClass} max-h-[94dvh] md:max-h-[90vh] flex flex-col bg-[var(--bg)] border border-[var(--border)] rounded-t-3xl md:rounded-2xl shadow-2xl overflow-hidden totway-modal-enter`}
+        className={`relative z-10 w-full ${widthClass} max-h-[90dvh] md:max-h-[90vh] flex flex-col bg-[var(--bg)] border border-[var(--border)] rounded-t-3xl md:rounded-2xl shadow-2xl overflow-hidden totway-modal-enter`}
       >
         <div className="flex items-start justify-between gap-3 px-5 py-4 bg-[var(--card)] border-b border-[var(--border)] shrink-0">
           <div className="min-w-0">
@@ -262,7 +274,7 @@ export const Modal: React.FC<{
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-5">{children}</div>
+        <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5">{children}</div>
         {footer && (
           <div className="px-5 py-3.5 bg-[var(--card)] border-t border-[var(--border)] flex flex-wrap items-center justify-end gap-2.5 shrink-0 pb-safe">
             {footer}
@@ -271,6 +283,9 @@ export const Modal: React.FC<{
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return modalContent;
+  return createPortal(modalContent, document.body);
 };
 
 export const PageHeader: React.FC<{

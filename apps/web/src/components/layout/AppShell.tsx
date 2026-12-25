@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   AlertTriangle,
@@ -129,7 +130,7 @@ export const ToastStack: React.FC = () => {
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-24 md:bottom-5 right-4 left-4 sm:left-auto sm:w-96 z-[70] flex flex-col gap-2 pointer-events-none no-print"
+      className="fixed bottom-24 md:bottom-5 right-4 left-4 sm:left-auto sm:w-96 z-[110] flex flex-col gap-2 pointer-events-none no-print"
     >
       {toasts.map((toast) => {
         const meta = TOAST_TONE_STYLES[toast.tone];
@@ -367,9 +368,9 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
     : ['Bookings', 'Customers', 'Invoices', 'Hospitals'];
   let idx = -1;
 
-  return (
+  const content = (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center p-3 sm:p-6 pt-6 sm:pt-[10vh] no-print"
+      className="fixed inset-0 z-[85] flex items-start justify-center p-3 sm:p-6 pt-6 sm:pt-[10vh] no-print"
       onKeyDown={(e) => {
         if (e.key === 'Escape') onClose();
         else if (e.key === 'ArrowDown') {
@@ -502,6 +503,9 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return content;
+  return createPortal(content, document.body);
 };
 
 /* -------------------------------------------------------------------------- */

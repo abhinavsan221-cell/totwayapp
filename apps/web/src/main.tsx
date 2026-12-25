@@ -9,7 +9,7 @@ installZoomLock();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <StudioProvider portalMode="chooser">
+    <StudioProvider>
       <App />
     </StudioProvider>
   </React.StrictMode>

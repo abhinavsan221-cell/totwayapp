@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Building2,
   Calendar,
@@ -86,8 +87,8 @@ export const InvoicePreviewModal: React.FC = () => {
     });
   };
 
-  return (
-    <div className="fixed inset-0 z-[60] flex flex-col bg-[#190F0A]/55 backdrop-blur-[3px] totway-backdrop-enter print:static print:bg-white print:block">
+  const content = (
+    <div className="fixed inset-0 z-[92] flex flex-col bg-[#190F0A]/55 backdrop-blur-[3px] totway-backdrop-enter print:static print:bg-white print:block">
       <style>{`
         @media print {
           @page {
@@ -607,4 +608,7 @@ export const InvoicePreviewModal: React.FC = () => {
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return content;
+  return createPortal(content, document.body);
 };

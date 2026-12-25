@@ -276,22 +276,19 @@ body {
 }
 
 .totway-page-enter {
-  animation: totway-page-fade-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform;
+  animation: totway-page-fade-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .totway-tab-enter {
-  animation: totway-tab-fade-rise 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform;
+  animation: totway-tab-fade-rise 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .totway-backdrop-enter {
-  animation: totway-backdrop-fade 180ms ease-out both;
+  animation: totway-backdrop-fade 180ms ease-out backwards;
 }
 
 .totway-modal-enter {
-  animation: totway-sheet-rise 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform;
+  animation: totway-sheet-rise 230ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @media (min-width: 768px) {
@@ -302,12 +299,11 @@ body {
 }
 
 .totway-drawer-enter {
-  animation: totway-drawer-slide 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform;
+  animation: totway-drawer-slide 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .totway-toast-enter {
-  animation: totway-tab-fade-rise 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: totway-tab-fade-rise 210ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* Print styling for A4 Invoices */

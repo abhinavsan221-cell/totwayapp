@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { CalendarPlus, MessageCircle, Phone, User, X } from 'lucide-react';
 import type { Customer } from '@totway/shared';
 import { getInitials } from '../../utils/formatters';
@@ -35,12 +36,12 @@ export const ProfilePhotoLightbox: React.FC<ProfilePhotoLightboxProps> = ({
 
   if (!customer) return null;
 
-  return (
+  const content = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`${customer.name} profile photo`}
-      className="fixed inset-0 z-[80] flex items-center justify-center p-5 no-print"
+      className="fixed inset-0 z-[95] flex items-center justify-center p-5 no-print"
       onClick={onClose}
     >
       <div className="fixed inset-0 bg-[#14100D]/75 backdrop-blur-sm totway-backdrop-enter" />
@@ -150,4 +151,7 @@ export const ProfilePhotoLightbox: React.FC<ProfilePhotoLightboxProps> = ({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return content;
+  return createPortal(content, document.body);
 };

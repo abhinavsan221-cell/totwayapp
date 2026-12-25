@@ -1037,10 +1037,33 @@ export function applyUpsertStaff(
       password: nextPassword,
       isActive: input.isActive ?? existing.isActive,
     };
+    const nameChanged = saved.name !== existing.name;
     return {
       state: {
         ...state,
         staff: state.staff.map((s) => (s.id === saved.id ? saved : s)),
+        bookings: nameChanged
+          ? state.bookings.map((b) => ({
+              ...b,
+              createdByName: b.createdById === saved.id ? saved.name : b.createdByName,
+              assignedToName: b.assignedToId === saved.id ? saved.name : b.assignedToName,
+            }))
+          : state.bookings,
+        hospitals: nameChanged
+          ? state.hospitals.map((h) =>
+              h.createdById === saved.id ? { ...h, createdByName: saved.name } : h
+            )
+          : state.hospitals,
+        whatsappLogs: nameChanged
+          ? state.whatsappLogs.map((l) =>
+              l.createdById === saved.id ? { ...l, createdByName: saved.name } : l
+            )
+          : state.whatsappLogs,
+        expenses: nameChanged
+          ? (state.expenses ?? []).map((e) =>
+              e.staffId === saved.id ? { ...e, staffName: saved.name } : e
+            )
+          : state.expenses,
       },
       member: saved,
       isNew: false,

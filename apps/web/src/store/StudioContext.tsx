@@ -85,11 +85,7 @@ export interface ToastItem {
   tone: 'success' | 'info' | 'warning' | 'danger';
 }
 
-export type PortalMode = 'admin' | 'staff' | 'chooser';
-
 export interface StudioContextValue {
-  /** Which isolated portal page mounted this provider ('admin' | 'staff' | 'chooser'). */
-  portalMode: PortalMode;
   /** Active signed-in session (Admin or Staff). Kept as `admin` for backward compatibility + aliased as `currentUser`. */
   admin: SessionUser | null;
   currentUser: SessionUser | null;
@@ -248,26 +244,14 @@ export interface StudioContextValue {
 }
 
 const STORAGE_KEY = 'totway_studio_demo_v1';
-const LEGACY_AUTH_KEY = 'totway_studio_admin_v1';
-const ADMIN_AUTH_KEY = 'totway_studio_admin_session_v1';
-const STAFF_AUTH_KEY = 'totway_studio_staff_session_v1';
+const AUTH_KEY = 'totway_studio_admin_v1';
 const THEME_KEY = 'totway_studio_theme_v1';
 
 const StudioContext = createContext<StudioContextValue | null>(null);
 
 const makeId = makeStudioId;
 
-function getAuthStorageKey(portalMode: PortalMode): string {
-  return portalMode === 'staff' ? STAFF_AUTH_KEY : ADMIN_AUTH_KEY;
-}
-
-export const StudioProvider: React.FC<{
-  children: React.ReactNode;
-  portalMode?: PortalMode;
-}> = ({ children, portalMode = 'admin' }) => {
-  const authStorageKey = getAuthStorageKey(portalMode);
-  const skipNextPersistRef = React.useRef(false);
-
+export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<DemoStoreState>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -279,18 +263,11 @@ export const StudioProvider: React.FC<{
   });
 
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(() => {
-    if (portalMode === 'chooser') return null;
-    const expectedRole: UserRole = portalMode === 'staff' ? 'staff' : 'admin';
     try {
-      const saved =
-        localStorage.getItem(authStorageKey) ||
-        (portalMode === 'admin' ? localStorage.getItem(LEGACY_AUTH_KEY) : null);
+      const saved = localStorage.getItem(AUTH_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as SessionUser;
-        const normalizedRole: UserRole = parsed.role === 'staff' ? 'staff' : 'admin';
-        if (normalizedRole === expectedRole) {
-          return { ...parsed, role: normalizedRole };
-        }
+        return { ...parsed, role: parsed.role === 'staff' ? 'staff' : 'admin' };
       }
     } catch {
       // ignore
@@ -345,36 +322,12 @@ export const StudioProvider: React.FC<{
   const isStaff = currentUser?.role === 'staff';
 
   useEffect(() => {
-    if (skipNextPersistRef.current) {
-      skipNextPersistRef.current = false;
-      return;
-    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // Ignore quota exceeded on large base64 photos in localStorage demo
     }
   }, [state]);
-
-  // Real-time cross-tab sync so Photographer Staff (staff.html) & Super Admin (admin.html)
-  // stay instantly synchronized when open side-by-side in separate tabs/windows.
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY && e.newValue) {
-        try {
-          const parsed = migrateCachedStudioState(JSON.parse(e.newValue) as DemoStoreState);
-          skipNextPersistRef.current = true;
-          setState(parsed);
-        } catch {
-          // ignore corrupted storage payload
-        }
-      } else if (e.key === THEME_KEY && (e.newValue === 'light' || e.newValue === 'dark')) {
-        setThemeState(e.newValue);
-      }
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -412,7 +365,7 @@ export const StudioProvider: React.FC<{
     if (!member || !member.isActive) {
       setCurrentUser(null);
       try {
-        localStorage.removeItem(authStorageKey);
+        localStorage.removeItem(AUTH_KEY);
       } catch {
         // ignore
       }
@@ -422,7 +375,7 @@ export const StudioProvider: React.FC<{
         'warning'
       );
     }
-  }, [authStorageKey, currentUser, state.staff, notify]);
+  }, [currentUser, state.staff, notify]);
 
   // Clamp activeNav whenever user changes (e.g., staff can only visit Bookings, Hospitals, WhatsApp)
   const setActiveNav = useCallback(
@@ -451,50 +404,29 @@ export const StudioProvider: React.FC<{
   }, []);
 
   const login = useCallback(
-    (email: string, password: string, requestedRole?: UserRole) => {
-      // Strictly enforce portal role boundary on separate Staff / Super Admin portals
-      const effectiveRole: UserRole =
-        portalMode === 'staff'
-          ? 'staff'
-          : portalMode === 'admin'
-            ? 'admin'
-            : requestedRole ?? 'admin';
-
-      if (portalMode === 'staff' && requestedRole === 'admin') {
-        return {
-          ok: false,
-          error: 'This page is for Photographer Staff only. Super Admin must sign in on the Admin portal.',
-        };
-      }
-      if (portalMode === 'admin' && requestedRole === 'staff') {
-        return {
-          ok: false,
-          error: 'This page is for Super Admin only. Photographers must sign in on the Staff portal.',
-        };
-      }
-
-      const result = authenticateUser(state, email, password, effectiveRole);
+    (email: string, password: string, role: UserRole = 'admin') => {
+      const result = authenticateUser(state, email, password, role);
       if (!result.ok) {
         return { ok: false, error: result.error };
       }
       setCurrentUser(result.user);
       setActiveNavState(getDefaultSectionForUser(result.user));
       try {
-        localStorage.setItem(authStorageKey, JSON.stringify(result.user));
+        localStorage.setItem(AUTH_KEY, JSON.stringify(result.user));
       } catch {
         // ignore
       }
       notify(
         result.user.role === 'staff'
           ? `Welcome, ${result.user.name}`
-          : 'Welcome back, Super Admin',
+          : 'Welcome back to Totway Studios',
         result.user.role === 'staff'
-          ? 'Signed into the Photographer Staff Portal.'
-          : 'Signed into the Totway Studios Super Admin Portal.'
+          ? 'Signed into your Staff workspace.'
+          : 'Signed into your private studio workspace.'
       );
       return { ok: true };
     },
-    [authStorageKey, notify, portalMode, state]
+    [notify, state]
   );
 
   const logout = useCallback(() => {
@@ -504,13 +436,12 @@ export const StudioProvider: React.FC<{
     setPreviewInvoiceId(null);
     setWaComposerContext(null);
     try {
-      localStorage.removeItem(authStorageKey);
-      if (portalMode === 'admin') localStorage.removeItem(LEGACY_AUTH_KEY);
+      localStorage.removeItem(AUTH_KEY);
     } catch {
       // ignore
     }
-    notify('Signed out', wasStaff ? 'Staff session closed.' : 'Super Admin session closed.', 'info');
-  }, [authStorageKey, currentUser?.role, notify, portalMode]);
+    notify('Signed out', wasStaff ? 'Staff session closed.' : 'Admin session closed.', 'info');
+  }, [currentUser?.role, notify]);
 
   const loadDemoDataset = useCallback(() => {
     if (!isAdmin) return;
@@ -1274,7 +1205,6 @@ export const StudioProvider: React.FC<{
 
   const value = useMemo<StudioContextValue>(
     () => ({
-      portalMode,
       admin: currentUser,
       currentUser,
       isAdmin,
@@ -1346,7 +1276,6 @@ export const StudioProvider: React.FC<{
       updateSettings,
     }),
     [
-      portalMode,
       currentUser,
       isAdmin,
       isStaff,
