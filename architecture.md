@@ -61,7 +61,7 @@ Every architectural decision below enforces the exact privacy and role-isolation
 
 > [!IMPORTANT]
 > **Six Non-Negotiable Security & Privacy Invariants**
-> 1. **Zero Public Customer Routes:** The entire website requires Admin or active Staff authentication. Unauthenticated visitors only see `/login` (with an **Admin | Staff** toggle).
+> 1. **Zero Public Customer Routes & Two Separate Portals:** Unauthenticated visitors only see the portal chooser (`index.html`) or the dedicated login screen on `staff.html` (Photographer Staff Portal — strictly Staff login only, zero Admin modules bundled) or `admin.html` (Super Admin Portal — strictly Super Admin login only for Revenue, Monthly Expenses, Net Profit & full management).
 > 2. **Strict Role & Ownership Enforcement (RBAC):**
 >    - **Frontend Demo Phase:** Single source of truth in `apps/web/src/utils/permissions.ts`, enforced in both UI and store mutations (`studioLogic.ts` + `StudioContext.tsx`). Disabled/removed staff are signed out automatically.
 >    - **Phase 3 Cloudflare Worker Backend:** Every session carries `role ('admin' | 'staff')` and `staff_id`. Every Worker route runs role + ownership middleware against D1 (rejecting unauthorized routes with `403`, filtering staff `GET /api/bookings` and `GET /api/whatsapp/logs` by `created_by_id = session.staff_id`, validating `created_by_id` on `PATCH /api/bookings/:id` and `PATCH /api/hospitals/:id`, whitelisting staff-editable booking fields, blocking `status = 'cancelled'`, and blocking all `DELETE` endpoints for staff).

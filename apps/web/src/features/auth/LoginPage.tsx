@@ -1,25 +1,45 @@
 import React, { useState } from 'react';
-import { ArrowRight, Eye, EyeOff, Moon, RotateCcw, Shield, Sun, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  Camera,
+  Eye,
+  EyeOff,
+  Moon,
+  RotateCcw,
+  Shield,
+  Sun,
+  Users,
+} from 'lucide-react';
 import type { UserRole } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
-import { Button, Field, Input } from '../../components/ui/Primitives';
+import { Badge, Button, Field, Input } from '../../components/ui/Primitives';
 
 interface LoginPageProps {
+  /** Locks the login screen strictly to 'staff' (staff.html) or 'admin' (admin.html). */
+  lockedRole?: UserRole;
   onReplayIntro?: () => void;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
+export const LoginPage: React.FC<LoginPageProps> = ({ lockedRole, onReplayIntro }) => {
   const { login, theme, toggleTheme, state } = useStudio();
-  const [role, setRole] = useState<UserRole>('admin');
+  const initialRole: UserRole = lockedRole ?? 'admin';
+  const activeStaffMembers = state.staff.filter((s) => s.isActive);
+  const firstStaff = activeStaffMembers[0] ?? state.staff[0];
+
+  const [role, setRole] = useState<UserRole>(initialRole);
   const [email, setEmail] = useState(
-    state.settings.security.adminEmail || 'admin@totwaystudios.com'
+    initialRole === 'staff'
+      ? firstStaff?.email || ''
+      : state.settings.security.adminEmail || 'admin@totwaystudios.com'
   );
-  const [password, setPassword] = useState('totway2026');
+  const [password, setPassword] = useState(
+    initialRole === 'staff' ? firstStaff?.password || '' : 'totway2026'
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const activeStaffMembers = state.staff.filter((s) => s.isActive);
+  const effectiveRole: UserRole = lockedRole ?? role;
 
   const logoSrc =
     theme === 'dark'
@@ -27,6 +47,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
       : state.settings.business.logoLightUrl || './assets/totway-logo-dark.png';
 
   const handleSelectRole = (nextRole: UserRole) => {
+    if (lockedRole) return;
     setRole(nextRole);
     setError(null);
     if (nextRole === 'admin') {
@@ -48,7 +69,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
-    const res = login(email, password, role);
+    const res = login(email, password, effectiveRole);
     setSubmitting(false);
     if (!res.ok) {
       setError(res.error || 'Please check your email and password and try again.');
@@ -96,60 +117,78 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
           </p>
         </div>
 
-        {/* Calm Sign-In Card with Admin | Staff Toggle */}
+        {/* Calm Dedicated Portal Sign-In Card */}
         <div className="totway-card rounded-3xl p-6 sm:p-8 space-y-6">
-          {/* Role Switcher */}
-          <div
-            role="tablist"
-            aria-label="Sign in role"
-            className="grid grid-cols-2 p-1 rounded-full bg-[var(--secondary)] border border-[var(--border)]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={role === 'admin'}
-              onClick={() => handleSelectRole('admin')}
-              className={`h-10 rounded-full text-sm font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                role === 'admin'
-                  ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
-                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-              }`}
+          {/* Role Switcher shown ONLY if portal is not locked */}
+          {!lockedRole ? (
+            <div
+              role="tablist"
+              aria-label="Sign in role"
+              className="grid grid-cols-2 p-1 rounded-full bg-[var(--secondary)] border border-[var(--border)]"
             >
-              <Shield className="w-4 h-4 text-[var(--primary)]" />
-              Admin
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={role === 'staff'}
-              onClick={() => handleSelectRole('staff')}
-              className={`h-10 rounded-full text-sm font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                role === 'staff'
-                  ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
-                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-              }`}
-            >
-              <Users className="w-4 h-4 text-[var(--primary)]" />
-              Staff
-            </button>
-          </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveRole === 'admin'}
+                onClick={() => handleSelectRole('admin')}
+                className={`h-10 rounded-full text-sm font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  effectiveRole === 'admin'
+                    ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                <Shield className="w-4 h-4 text-[var(--primary)]" />
+                Super Admin
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveRole === 'staff'}
+                onClick={() => handleSelectRole('staff')}
+                className={`h-10 rounded-full text-sm font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  effectiveRole === 'staff'
+                    ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                <Users className="w-4 h-4 text-[var(--primary)]" />
+                Staff
+              </button>
+            </div>
+          ) : (
+            <div className="flex justify-center">
+              <Badge tone="primary" className="px-3 py-1 text-xs">
+                {effectiveRole === 'staff' ? (
+                  <>
+                    <Camera className="w-3.5 h-3.5" />
+                    Photographer Staff Portal
+                  </>
+                ) : (
+                  <>
+                    <Shield className="w-3.5 h-3.5" />
+                    Super Admin Portal
+                  </>
+                )}
+              </Badge>
+            </div>
+          )}
 
-          <div key={`login-role-${role}`} className="space-y-5 totway-tab-enter">
+          <div key={`login-role-${effectiveRole}`} className="space-y-5 totway-tab-enter">
             <div className="space-y-1 text-center">
               <h1 className="font-heading text-2xl text-[var(--fg)]">
-                {role === 'admin' ? 'Studio Sign In' : 'Staff Sign In'}
+                {effectiveRole === 'admin' ? 'Super Admin Sign In' : 'Photographer Sign In'}
               </h1>
               <p className="text-xs text-[var(--fg-muted)]">
-                {role === 'admin'
-                  ? `Full admin workspace for ${state.settings.business.name}`
-                  : `Add bookings, hospitals & send WhatsApp for ${state.settings.business.name}`}
+                {effectiveRole === 'admin'
+                  ? `Revenue, monthly expenses, staff salaries & full control for ${state.settings.business.name}`
+                  : `Enter shoots, baby details & schedule hospital sessions for ${state.settings.business.name}`}
               </p>
             </div>
 
-            {role === 'staff' && state.staff.length > 0 && (
+            {effectiveRole === 'staff' && state.staff.length > 0 && (
               <div className="space-y-1.5">
                 <div className="text-[11px] text-[var(--fg-subtle)] text-center">
-                  Quick fill staff account
+                  Select demo photographer
                 </div>
                 <div className="flex flex-wrap justify-center gap-1.5">
                   {state.staff.map((member) => {
@@ -179,21 +218,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
               </div>
             )}
 
-            {role === 'staff' && state.staff.length === 0 && (
+            {effectiveRole === 'staff' && state.staff.length === 0 && (
               <div className="px-3.5 py-2.5 rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] text-xs text-[var(--fg-muted)] text-center">
-                No staff accounts have been created yet. Ask Admin to add you in Settings → Staff.
+                No staff accounts have been created yet. Ask Super Admin to add your login in Team &amp; Staff.
               </div>
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              <Field label={role === 'staff' ? 'Staff Email' : 'Email'} required>
+              <Field label={effectiveRole === 'staff' ? 'Photographer Email' : 'Super Admin Email'} required>
                 <Input
                   type="email"
                   autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={
-                    role === 'staff' ? 'staff@totwaystudios.com' : 'admin@totwaystudios.com'
+                    effectiveRole === 'staff'
+                      ? 'priya@totwaystudios.com'
+                      : 'admin@totwaystudios.com'
                   }
                   required
                 />
@@ -229,7 +270,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
 
               <div className="pt-2">
                 <Button type="submit" size="lg" loading={submitting} className="w-full">
-                  {role === 'admin' ? 'Sign In as Admin' : 'Sign In as Staff'}
+                  {effectiveRole === 'admin'
+                    ? 'Sign In to Super Admin'
+                    : 'Sign In to Staff Portal'}
                   <ArrowRight className="w-4 h-4" />
                 </Button>
               </div>

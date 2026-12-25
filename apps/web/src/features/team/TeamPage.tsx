@@ -5,6 +5,7 @@ import {
   Calendar,
   Check,
   Clock,
+  Copy,
   Edit3,
   Eye,
   EyeOff,
@@ -44,6 +45,7 @@ import { getBookingOwnerId } from '../../utils/permissions';
 export const TeamPage: React.FC = () => {
   const {
     state,
+    notify,
     upsertStaff,
     toggleStaffActive,
     resetStaffPassword,
@@ -179,16 +181,33 @@ export const TeamPage: React.FC = () => {
     setResetPassValue('');
   };
 
+  const handleCopyStaffPortalLink = async () => {
+    const base = window.location.href.replace(/[^/]*$/, '');
+    const staffUrl = `${base}staff.html`;
+    try {
+      await navigator.clipboard.writeText(staffUrl);
+      notify('Staff Portal link copied', staffUrl);
+    } catch {
+      notify('Share this Staff Portal link', staffUrl, 'info');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Team & Staff"
-        subtitle="Manage staff logins, monitor shoot performance & revenue, and assign hospital shoots."
+        subtitle="Manage photographer logins, monitor shoot performance & revenue, and assign hospital shoots."
         actions={
-          <Button onClick={openAddStaff}>
-            <Plus className="w-4 h-4" />
-            Add Staff
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={handleCopyStaffPortalLink}>
+              <Copy className="w-4 h-4 text-[var(--primary)]" />
+              Copy Staff Portal Link
+            </Button>
+            <Button onClick={openAddStaff}>
+              <Plus className="w-4 h-4" />
+              Add Staff
+            </Button>
+          </div>
         }
       />
 
