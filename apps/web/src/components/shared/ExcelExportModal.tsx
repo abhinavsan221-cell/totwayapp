@@ -48,7 +48,7 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({ open, onClos
       open={open}
       onClose={onClose}
       title="Download Excel Report"
-      subtitle="Organized year-wise and month-wise across 5 complete sheets"
+      subtitle="Organized year-wise and month-wise across 6 complete sheets (including Expenses & Net Profit)"
       size="lg"
       footer={
         <>
@@ -101,17 +101,11 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({ open, onClos
         </div>
 
         {/* Period Totals Preview */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <div className="rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] p-3.5">
-            <div className="text-[11px] text-[var(--fg-muted)]">Customers</div>
-            <div className="font-heading text-xl text-[var(--fg)] tabular-nums mt-0.5">
-              {preview.filteredCustomersCount}
-            </div>
-          </div>
-          <div className="rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] p-3.5">
-            <div className="text-[11px] text-[var(--fg-muted)]">Bookings</div>
-            <div className="font-heading text-xl text-[var(--fg)] tabular-nums mt-0.5">
-              {preview.filteredBookingsCount}
+            <div className="text-[11px] text-[var(--fg-muted)]">Customers &amp; Shoots</div>
+            <div className="font-heading text-lg sm:text-xl text-[var(--fg)] tabular-nums mt-0.5">
+              {preview.filteredCustomersCount} · {preview.filteredBookingsCount}
             </div>
           </div>
           <div className="rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] p-3.5">
@@ -121,9 +115,26 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({ open, onClos
             </div>
           </div>
           <div className="rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] p-3.5">
-            <div className="text-[11px] text-[var(--fg-muted)]">Pending</div>
+            <div className="text-[11px] text-[var(--fg-muted)]">Paid Expenses</div>
+            <div className="font-heading text-lg sm:text-xl text-[var(--fg)] tabular-nums mt-0.5 truncate">
+              {formatINR(preview.totalPaidExpensesPaise)}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] p-3.5">
+            <div className="text-[11px] text-[var(--fg-muted)]">Pending Balance</div>
             <div className="font-heading text-lg sm:text-xl text-[var(--warning)] tabular-nums mt-0.5 truncate">
               {formatINR(preview.totalPendingPaise)}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] p-3.5 col-span-2">
+            <div className="text-[11px] text-[var(--fg-muted)]">Net Profit (Collected − Paid Expenses)</div>
+            <div
+              className={`font-heading text-lg sm:text-xl tabular-nums mt-0.5 truncate ${
+                preview.totalNetProfitPaise >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'
+              }`}
+            >
+              {preview.totalNetProfitPaise < 0 ? '−' : ''}
+              {formatINR(Math.abs(preview.totalNetProfitPaise))}
             </div>
           </div>
         </div>
@@ -136,7 +147,7 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({ open, onClos
               <span>Year &amp; Month Summary Preview</span>
             </div>
             <span className="text-[11px] text-[var(--fg-subtle)]">
-              5 sheets: Summary · Customers · Bookings · Payments · Hospitals
+              6 sheets: Summary · Customers · Bookings · Payments · Hospitals · Expenses
             </span>
           </div>
 
@@ -152,9 +163,9 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({ open, onClos
                     <th className="py-2.5 px-4">Year</th>
                     <th className="py-2.5 px-3">Month</th>
                     <th className="py-2.5 px-3 text-right">Shoots</th>
-                    <th className="py-2.5 px-3 text-right">Billed</th>
                     <th className="py-2.5 px-3 text-right">Collected</th>
-                    <th className="py-2.5 px-4 text-right">Pending</th>
+                    <th className="py-2.5 px-3 text-right">Expenses</th>
+                    <th className="py-2.5 px-4 text-right">Net Profit</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -167,14 +178,19 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({ open, onClos
                       <td className="py-2.5 px-3 text-right tabular-nums text-[var(--fg-muted)]">
                         {row.bookingsCount}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-[var(--fg)]">
-                        {formatINR(row.billedPaise)}
-                      </td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-[var(--success)] font-medium">
                         {formatINR(row.collectedPaise)}
                       </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-[var(--warning)] font-medium">
-                        {formatINR(row.pendingPaise)}
+                      <td className="py-2.5 px-3 text-right tabular-nums text-[var(--fg)]">
+                        {formatINR(row.paidExpensesPaise)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right tabular-nums font-semibold ${
+                          row.netProfitPaise >= 0 ? 'text-[var(--primary)]' : 'text-[var(--danger)]'
+                        }`}
+                      >
+                        {row.netProfitPaise < 0 ? '−' : ''}
+                        {formatINR(Math.abs(row.netProfitPaise))}
                       </td>
                     </tr>
                   ))}

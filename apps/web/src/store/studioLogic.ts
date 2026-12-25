@@ -2,13 +2,17 @@ import {
   calculateBookingPricing,
   createDemoTotwayState,
   DEFAULT_DEMO_STAFF,
+  DEFAULT_EXPENSE_CATEGORIES,
   derivePaymentStatus,
   paiseToRupees,
   validateOfferForBooking,
+  type AppSettings,
   type Booking,
   type BookingStatus,
   type Customer,
   type DemoStoreState,
+  type ExpenseCategoryItem,
+  type ExpenseStatus,
   type Hospital,
   type Invoice,
   type Payment,
@@ -16,6 +20,7 @@ import {
   type PaymentType,
   type SessionUser,
   type StaffMember,
+  type StudioExpense,
   type UserRole,
 } from '@totway/shared';
 import {
@@ -24,6 +29,7 @@ import {
   canDelete,
   canEditBooking,
   canEditHospital,
+  canManageExpenses,
   canRecordPaymentFor,
   canSetStatus,
   getActorIdentity,
@@ -78,6 +84,10 @@ export interface MonthlyChartPoint {
   label: string;
   collectedRupees: number;
   collectedPaise: number;
+  expensesRupees: number;
+  expensesPaise: number;
+  netProfitRupees: number;
+  netProfitPaise: number;
   shoots: number;
 }
 
@@ -91,8 +101,34 @@ export interface StaffActivitySummary {
   revenuePaise: number;
   collectedPaise: number;
   pendingPaise: number;
+  salaryPaidPaise: number;
+  salaryCurrentMonthPaise: number;
   hospitalsCount: number;
   whatsappSentCount: number;
+}
+
+export interface UpsertExpenseInput {
+  id?: string;
+  title: string;
+  categoryId: string;
+  categoryLabel?: string;
+  amountPaise: number;
+  expenseDate: string;
+  paymentMethod: PaymentMethod;
+  status: ExpenseStatus;
+  isRecurringMonthly: boolean;
+  staffId?: string;
+  staffName?: string;
+  billingMonth?: string;
+  vendorName?: string;
+  referenceNo?: string;
+  receiptPhotoUrl?: string;
+  notes?: string;
+}
+
+export interface RecurringExpenseCandidate {
+  sourceExpense: StudioExpense;
+  alreadyLoggedInTarget: boolean;
 }
 
 export function makeStudioId(prefix: string): string {
@@ -122,8 +158,14 @@ export function migrateCachedStudioState(raw: DemoStoreState): DemoStoreState {
   return {
     ...raw,
     staff: migratedStaff,
+    expenses: Array.isArray((raw as Partial<DemoStoreState>).expenses) ? raw.expenses : [],
     settings: {
       ...raw.settings,
+      expenses: {
+        customCategories: Array.isArray(raw.settings?.expenses?.customCategories)
+          ? raw.settings.expenses.customCategories
+          : [],
+      },
       business: {
         ...raw.settings.business,
         name: replaceBrand(raw.settings.business.name) || 'Totway Studios',
@@ -1098,6 +1140,14 @@ export function computeStaffActivity(
   const pendingPaise = activeOwned.reduce((sum, b) => sum + b.balanceDuePaise, 0);
   const hospitalsCount = state.hospitals.filter((h) => h.createdById === staffId).length;
   const whatsappSentCount = state.whatsappLogs.filter((l) => l.createdById === staffId).length;
+  const currentMonth = todayISO.slice(0, 7);
+  const staffSalaries = (state.expenses ?? []).filter(
+    (e) => e.status === 'paid' && e.staffId === staffId
+  );
+  const salaryPaidPaise = staffSalaries.reduce((sum, e) => sum + e.amountPaise, 0);
+  const salaryCurrentMonthPaise = staffSalaries
+    .filter((e) => (e.billingMonth || e.expenseDate.slice(0, 7)) === currentMonth)
+    .reduce((sum, e) => sum + e.amountPaise, 0);
   return {
     bookingsCount: ownedBookings.length,
     createdCount,
@@ -1108,8 +1158,344 @@ export function computeStaffActivity(
     revenuePaise,
     collectedPaise,
     pendingPaise,
+    salaryPaidPaise,
+    salaryCurrentMonthPaise,
     hospitalsCount,
     whatsappSentCount,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Admin-Only Studio Expense Tracker Logic                                     */
+/* -------------------------------------------------------------------------- */
+
+export function getAllExpenseCategories(settings: AppSettings): ExpenseCategoryItem[] {
+  const custom = settings.expenses?.customCategories ?? [];
+  const seen = new Set(DEFAULT_EXPENSE_CATEGORIES.map((c) => c.id));
+  return [
+    ...DEFAULT_EXPENSE_CATEGORIES,
+    ...custom.filter((c) => c.id && !seen.has(c.id)),
+  ];
+}
+
+export function applyUpsertExpense(
+  state: DemoStoreState,
+  input: UpsertExpenseInput,
+  now: string = new Date().toISOString(),
+  idFactory: (prefix: string) => string = makeStudioId,
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; expense: StudioExpense | null; isNew: boolean; error?: string } {
+  if (actorUser && !canManageExpenses(actorUser)) {
+    return { state, expense: null, isNew: false, error: 'Only Admin can manage studio expenses.' };
+  }
+
+  const cleanTitle = input.title.trim();
+  const safeAmount = Number.isFinite(input.amountPaise) ? Math.round(input.amountPaise) : 0;
+  if (!cleanTitle) {
+    return { state, expense: null, isNew: false, error: 'Please enter an expense title.' };
+  }
+  if (safeAmount <= 0) {
+    return { state, expense: null, isNew: false, error: 'Amount must be greater than ₹0.' };
+  }
+  if (!input.expenseDate || input.expenseDate.length < 10) {
+    return { state, expense: null, isNew: false, error: 'Please choose an expense date.' };
+  }
+
+  const allCats = getAllExpenseCategories(state.settings);
+  const matchedCat = allCats.find((c) => c.id === input.categoryId);
+  const categoryId = matchedCat?.id || input.categoryId || 'hospital_misc';
+  const categoryLabel =
+    matchedCat?.label || input.categoryLabel?.trim() || 'Hospital Coordination & Misc';
+
+  const linkedStaff = input.staffId
+    ? state.staff.find((s) => s.id === input.staffId)
+    : undefined;
+  const resolvedStaffId = input.staffId?.trim() || undefined;
+  const resolvedStaffName = linkedStaff?.name || input.staffName?.trim() || undefined;
+  const billingMonth =
+    input.billingMonth?.trim() ||
+    (categoryId === 'staff_salaries' || input.isRecurringMonthly
+      ? input.expenseDate.slice(0, 7)
+      : undefined);
+
+  const existingExpenses = state.expenses ?? [];
+  if (input.id) {
+    const existing = existingExpenses.find((e) => e.id === input.id);
+    if (!existing) {
+      return { state, expense: null, isNew: false, error: 'Expense entry not found.' };
+    }
+    const saved: StudioExpense = {
+      ...existing,
+      title: cleanTitle,
+      categoryId,
+      categoryLabel,
+      amountPaise: safeAmount,
+      expenseDate: input.expenseDate,
+      paymentMethod: input.paymentMethod,
+      status: input.status,
+      isRecurringMonthly: Boolean(input.isRecurringMonthly),
+      staffId: resolvedStaffId,
+      staffName: resolvedStaffName,
+      billingMonth,
+      vendorName: input.vendorName?.trim() || undefined,
+      referenceNo: input.referenceNo?.trim() || undefined,
+      receiptPhotoUrl:
+        input.receiptPhotoUrl !== undefined ? input.receiptPhotoUrl : existing.receiptPhotoUrl,
+      notes: input.notes?.trim() || undefined,
+      updatedAt: now,
+    };
+    return {
+      state: {
+        ...state,
+        expenses: existingExpenses.map((e) => (e.id === saved.id ? saved : e)),
+      },
+      expense: saved,
+      isNew: false,
+    };
+  }
+
+  const saved: StudioExpense = {
+    id: idFactory('exp'),
+    title: cleanTitle,
+    categoryId,
+    categoryLabel,
+    amountPaise: safeAmount,
+    expenseDate: input.expenseDate,
+    paymentMethod: input.paymentMethod,
+    status: input.status,
+    isRecurringMonthly: Boolean(input.isRecurringMonthly),
+    staffId: resolvedStaffId,
+    staffName: resolvedStaffName,
+    billingMonth,
+    vendorName: input.vendorName?.trim() || undefined,
+    referenceNo: input.referenceNo?.trim() || undefined,
+    receiptPhotoUrl: input.receiptPhotoUrl || undefined,
+    notes: input.notes?.trim() || undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return {
+    state: {
+      ...state,
+      expenses: [saved, ...existingExpenses],
+    },
+    expense: saved,
+    isNew: true,
+  };
+}
+
+export function applyMarkExpensePaid(
+  state: DemoStoreState,
+  expenseId: string,
+  now: string = new Date().toISOString(),
+  actorUser?: SessionUser | null
+): DemoStoreState {
+  if (actorUser && !canManageExpenses(actorUser)) return state;
+  return {
+    ...state,
+    expenses: (state.expenses ?? []).map((e) =>
+      e.id === expenseId ? { ...e, status: 'paid', updatedAt: now } : e
+    ),
+  };
+}
+
+export function applyDeleteExpense(
+  state: DemoStoreState,
+  expenseId: string,
+  actorUser?: SessionUser | null
+): DemoStoreState {
+  if (actorUser && !canManageExpenses(actorUser)) return state;
+  return {
+    ...state,
+    expenses: (state.expenses ?? []).filter((e) => e.id !== expenseId),
+  };
+}
+
+export function getPreviousMonthYYYYMM(targetMonth: string): string {
+  const [yStr, mStr] = targetMonth.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (!Number.isFinite(year) || !Number.isFinite(month)) return targetMonth;
+  const d = new Date(year, month - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function recurringMatchKey(e: Pick<StudioExpense, 'title' | 'categoryId' | 'staffId'>): string {
+  return `${e.categoryId}::${(e.staffId || '').toLowerCase()}::${e.title.trim().toLowerCase()}`;
+}
+
+/**
+ * Finds recurring monthly expenses from the previous month (falling back to latest recurring items
+ * if previous month is empty) and marks whether each one is already logged in `targetMonth` (YYYY-MM).
+ */
+export function getRecurringCandidatesForMonth(
+  expenses: StudioExpense[],
+  targetMonth: string
+): RecurringExpenseCandidate[] {
+  const prevMonth = getPreviousMonthYYYYMM(targetMonth);
+  const targetKeys = new Set(
+    expenses
+      .filter((e) => (e.billingMonth || e.expenseDate.slice(0, 7)) === targetMonth)
+      .map((e) => recurringMatchKey(e))
+  );
+
+  const prevRecurring = expenses.filter(
+    (e) =>
+      e.isRecurringMonthly &&
+      (e.billingMonth || e.expenseDate.slice(0, 7)) === prevMonth
+  );
+
+  // Deduplicate by match key (keeping most recent)
+  const pool =
+    prevRecurring.length > 0
+      ? prevRecurring
+      : expenses.filter(
+          (e) =>
+            e.isRecurringMonthly &&
+            (e.billingMonth || e.expenseDate.slice(0, 7)) < targetMonth
+        );
+
+  const deduped = new Map<string, StudioExpense>();
+  for (const item of pool.slice().sort((a, b) => b.expenseDate.localeCompare(a.expenseDate))) {
+    const key = recurringMatchKey(item);
+    if (!deduped.has(key)) deduped.set(key, item);
+  }
+
+  return Array.from(deduped.values()).map((sourceExpense) => ({
+    sourceExpense,
+    alreadyLoggedInTarget: targetKeys.has(recurringMatchKey(sourceExpense)),
+  }));
+}
+
+export function applyRepeatRecurringExpenses(
+  state: DemoStoreState,
+  items: Array<{ sourceExpenseId: string; amountPaise: number }>,
+  targetMonth: string,
+  status: ExpenseStatus = 'pending',
+  now: string = new Date().toISOString(),
+  idFactory: (prefix: string) => string = makeStudioId,
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; created: StudioExpense[] } {
+  if (actorUser && !canManageExpenses(actorUser)) {
+    return { state, created: [] };
+  }
+
+  const existingExpenses = state.expenses ?? [];
+  const targetKeys = new Set(
+    existingExpenses
+      .filter((e) => (e.billingMonth || e.expenseDate.slice(0, 7)) === targetMonth)
+      .map((e) => recurringMatchKey(e))
+  );
+
+  const [yStr, mStr] = targetMonth.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const daysInTargetMonth =
+    Number.isFinite(year) && Number.isFinite(month)
+      ? new Date(year, month, 0).getDate()
+      : 28;
+
+  const created: StudioExpense[] = [];
+  for (const entry of items) {
+    const src = existingExpenses.find((e) => e.id === entry.sourceExpenseId);
+    if (!src) continue;
+    const key = recurringMatchKey(src);
+    if (targetKeys.has(key)) continue; // Duplicate-safe guard
+    const safeAmount = Number.isFinite(entry.amountPaise) ? Math.round(entry.amountPaise) : 0;
+    if (safeAmount <= 0) continue;
+
+    const origDay = Number(src.expenseDate.slice(8, 10)) || 1;
+    const clampedDay = Math.min(origDay, daysInTargetMonth);
+    const expenseDate = `${targetMonth}-${String(clampedDay).padStart(2, '0')}`;
+
+    const nextExp: StudioExpense = {
+      id: idFactory('exp'),
+      title: src.title,
+      categoryId: src.categoryId,
+      categoryLabel: src.categoryLabel,
+      amountPaise: safeAmount,
+      expenseDate,
+      paymentMethod: src.paymentMethod,
+      status,
+      isRecurringMonthly: true,
+      staffId: src.staffId,
+      staffName: src.staffName,
+      billingMonth: targetMonth,
+      vendorName: src.vendorName,
+      notes: src.notes,
+      createdAt: now,
+      updatedAt: now,
+    };
+    created.push(nextExp);
+    targetKeys.add(key);
+  }
+
+  if (created.length === 0) {
+    return { state, created: [] };
+  }
+
+  return {
+    created,
+    state: {
+      ...state,
+      expenses: [...created, ...existingExpenses],
+    },
+  };
+}
+
+export function applyAddCustomExpenseCategory(
+  state: DemoStoreState,
+  label: string,
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; category: ExpenseCategoryItem | null; error?: string } {
+  if (actorUser && !canManageExpenses(actorUser)) {
+    return { state, category: null, error: 'Only Admin can add expense categories.' };
+  }
+  const cleanLabel = label.trim();
+  if (!cleanLabel) {
+    return { state, category: null, error: 'Please enter a category name.' };
+  }
+  const all = getAllExpenseCategories(state.settings);
+  if (all.some((c) => c.label.toLowerCase() === cleanLabel.toLowerCase())) {
+    return { state, category: null, error: 'This category already exists.' };
+  }
+  const slugBase = cleanLabel
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  const id = `custom_${slugBase || 'cat'}_${Date.now().toString(36).slice(-4)}`;
+  const category: ExpenseCategoryItem = { id, label: cleanLabel, isBuiltIn: false };
+  const prevCustom = state.settings.expenses?.customCategories ?? [];
+  return {
+    category,
+    state: {
+      ...state,
+      settings: {
+        ...state.settings,
+        expenses: {
+          customCategories: [...prevCustom, category],
+        },
+      },
+    },
+  };
+}
+
+export function applyDeleteCustomExpenseCategory(
+  state: DemoStoreState,
+  categoryId: string,
+  actorUser?: SessionUser | null
+): DemoStoreState {
+  if (actorUser && !canManageExpenses(actorUser)) return state;
+  const prevCustom = state.settings.expenses?.customCategories ?? [];
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      expenses: {
+        customCategories: prevCustom.filter((c) => c.id !== categoryId),
+      },
+    },
   };
 }
 
@@ -1156,10 +1542,11 @@ export function computeInvoicesSummary(
 }
 
 /**
- * Computes 6-month Dashboard Monthly Revenue chart data cleanly from active bookings.
+ * Computes 6-month Dashboard Revenue vs. Paid Expenses & Net Profit chart series.
  */
 export function computeMonthlyRevenueSeries(
   bookings: Booking[],
+  expenses: StudioExpense[] = [],
   referenceDate: Date = new Date()
 ): MonthlyChartPoint[] {
   const months: MonthlyChartPoint[] = [];
@@ -1172,6 +1559,10 @@ export function computeMonthlyRevenueSeries(
       label,
       collectedRupees: 0,
       collectedPaise: 0,
+      expensesRupees: 0,
+      expensesPaise: 0,
+      netProfitRupees: 0,
+      netProfitPaise: 0,
       shoots: 0,
     });
   }
@@ -1186,10 +1577,24 @@ export function computeMonthlyRevenueSeries(
     }
   }
 
-  return months.map((m) => ({
-    ...m,
-    collectedRupees: Math.round(paiseToRupees(m.collectedPaise)),
-  }));
+  for (const e of expenses) {
+    if (e.status !== 'paid') continue;
+    const bucket = bucketMap.get(e.expenseDate.slice(0, 7));
+    if (bucket) {
+      bucket.expensesPaise += e.amountPaise;
+    }
+  }
+
+  return months.map((m) => {
+    const netProfitPaise = m.collectedPaise - m.expensesPaise;
+    return {
+      ...m,
+      collectedRupees: Math.round(paiseToRupees(m.collectedPaise)),
+      expensesRupees: Math.round(paiseToRupees(m.expensesPaise)),
+      netProfitPaise,
+      netProfitRupees: Math.round(paiseToRupees(netProfitPaise)),
+    };
+  });
 }
 
 /**

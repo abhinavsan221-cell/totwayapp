@@ -20,6 +20,7 @@ import {
   PanelLeftOpen,
   Phone,
   Plus,
+  Receipt,
   Search,
   Settings,
   Sun,
@@ -53,6 +54,7 @@ const ADMIN_NAV_ITEMS: NavItemConfig[] = [
   { id: 'hospitals', label: 'Hospitals', mobileTitle: 'Hospitals', icon: Building2 },
   { id: 'packages', label: 'Packages', mobileTitle: 'Packages', icon: Package },
   { id: 'invoices', label: 'Invoices', mobileTitle: 'Invoices', icon: FileText },
+  { id: 'expenses', label: 'Expenses', mobileTitle: 'Expenses', icon: Receipt },
   { id: 'whatsapp', label: 'WhatsApp', mobileTitle: 'WhatsApp', icon: MessageCircle },
   { id: 'team', label: 'Team & Staff', mobileTitle: 'Team & Staff', icon: UserCheck },
   { id: 'settings', label: 'Settings', mobileTitle: 'Settings', icon: Settings },
@@ -74,6 +76,7 @@ const ADMIN_MORE_SHEET_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: 'hospitals', title: 'Hospitals', subtitle: 'Shoots & dates by hospital', icon: Building2 },
+  { id: 'expenses', title: 'Expenses', subtitle: 'Salaries, rent, bills & Excel', icon: Receipt },
   { id: 'packages', title: 'Packages & Offers', subtitle: 'Rates, discounts & coupons', icon: Package },
   { id: 'whatsapp', title: 'WhatsApp', subtitle: 'Send messages & connect', icon: MessageCircle },
   { id: 'team', title: 'Team & Staff', subtitle: 'Staff accounts, stats & assign', icon: UserCheck },

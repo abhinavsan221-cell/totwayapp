@@ -12,6 +12,7 @@ import {
   KeyRound,
   MessageCircle,
   Plus,
+  Receipt,
   Trash2,
   UserCheck,
   Users,
@@ -49,6 +50,7 @@ export const TeamPage: React.FC = () => {
     deleteStaff,
     assignBooking,
     viewStaffBookings,
+    openLogSalaryFlow,
   } = useStudio();
 
   const todayISO = getTodayISO();
@@ -337,6 +339,12 @@ export const TeamPage: React.FC = () => {
                       Due {formatINR(activity.pendingPaise)}
                     </span>
                   )}
+                  {activity.salaryPaidPaise > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--secondary)] text-[var(--fg)] font-medium tabular-nums">
+                      <Receipt className="w-3 h-3 text-[var(--primary)]" />
+                      Salary paid: {formatINR(activity.salaryPaidPaise)}
+                    </span>
+                  )}
                 </div>
 
                 {/* Next Assigned Shoots Preview */}
@@ -376,14 +384,24 @@ export const TeamPage: React.FC = () => {
 
                 {/* Member Actions */}
                 <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => viewStaffBookings(member.id)}
-                  >
-                    View Their Bookings
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => viewStaffBookings(member.id)}
+                    >
+                      View Their Bookings
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openLogSalaryFlow(member.id)}
+                    >
+                      <Receipt className="w-3.5 h-3.5 text-[var(--primary)]" />
+                      Log Salary
+                    </Button>
+                  </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button variant="outline" size="sm" onClick={() => openEditStaff(member)}>

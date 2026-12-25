@@ -12,6 +12,8 @@ import {
   type BookingStatus,
   type Customer,
   type DemoStoreState,
+  type ExpenseCategoryItem,
+  type ExpenseStatus,
   type Hospital,
   type Invoice,
   type Offer,
@@ -20,6 +22,7 @@ import {
   type PaymentType,
   type SessionUser,
   type StaffMember,
+  type StudioExpense,
   type StudioPackage,
   type UserRole,
   type WhatsAppBridgeStatus,
@@ -33,6 +36,7 @@ import {
   canAssignBooking,
   canDelete,
   canEditBooking,
+  canManageExpenses,
   canManageStaff,
   canManageWhatsAppConnection,
   canRecordPaymentFor,
@@ -44,24 +48,31 @@ import {
   type AppNavSection,
 } from '../utils/permissions';
 import {
+  applyAddCustomExpenseCategory,
   applyAssignBooking,
   applyCreateBooking,
+  applyDeleteCustomExpenseCategory,
+  applyDeleteExpense,
   applyDeleteHospital,
   applyDeletePackage,
   applyDeletePayment,
   applyDeleteStaff,
+  applyMarkExpensePaid,
   applyRecordPayment,
+  applyRepeatRecurringExpenses,
   applyResetStaffPassword,
   applyToggleStaffActive,
   applyUpdateBooking,
   applyUpdateBookingStatus,
   applyUpsertCustomer,
+  applyUpsertExpense,
   applyUpsertHospital,
   applyUpsertStaff,
   authenticateUser,
   makeStudioId,
   migrateCachedStudioState,
   type CreateBookingPayload,
+  type UpsertExpenseInput,
 } from './studioLogic';
 
 export type { CreateBookingPayload };
@@ -111,6 +122,10 @@ export interface StudioContextValue {
   bookingsStaffFilter: string;
   setBookingsStaffFilter: (staffId: string) => void;
   viewStaffBookings: (staffId: string) => void;
+
+  /** Trigger for Team Hub "Log Salary" -> opens Add Expense pre-filled for that staff member */
+  expenseSalaryPreset: { staffId: string; seq: number } | null;
+  openLogSalaryFlow: (staffId: string) => void;
 
   previewInvoiceId: string | null;
   openInvoicePreview: (invoiceId: string) => void;
@@ -188,6 +203,26 @@ export interface StudioContextValue {
   }) => Payment | null;
   deletePayment: (paymentId: string) => void;
 
+  // Admin-Only Studio Expense Tracker
+  upsertExpense: (input: UpsertExpenseInput) => {
+    ok: boolean;
+    expense?: StudioExpense;
+    error?: string;
+  };
+  markExpensePaid: (expenseId: string) => void;
+  deleteExpense: (expenseId: string) => void;
+  repeatRecurringExpenses: (
+    items: Array<{ sourceExpenseId: string; amountPaise: number }>,
+    targetMonth: string,
+    status?: ExpenseStatus
+  ) => StudioExpense[];
+  addExpenseCategory: (label: string) => {
+    ok: boolean;
+    category?: ExpenseCategoryItem;
+    error?: string;
+  };
+  deleteExpenseCategory: (categoryId: string) => void;
+
   updateTemplate: (template: WhatsAppTemplate) => void;
   buildRenderedWhatsAppMessage: (params: {
     customerId: string;
@@ -264,6 +299,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   } | null>(null);
   const [hospitalAddRequestSeq, setHospitalAddRequestSeq] = useState(0);
   const [bookingsStaffFilter, setBookingsStaffFilter] = useState<string>('all');
+  const [expenseSalaryPreset, setExpenseSalaryPreset] = useState<{
+    staffId: string;
+    seq: number;
+  } | null>(null);
 
   const [previewInvoiceId, setPreviewInvoiceId] = useState<string | null>(null);
   const [waComposerContext, setWaComposerContext] = useState<{
@@ -460,6 +499,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveNav('bookings');
     },
     [setActiveNav]
+  );
+
+  const openLogSalaryFlow = useCallback(
+    (staffId: string) => {
+      if (!canManageExpenses(currentUser)) return;
+      setExpenseSalaryPreset((prev) => ({ staffId, seq: (prev?.seq ?? 0) + 1 }));
+      setActiveNav('expenses');
+    },
+    [currentUser, setActiveNav]
   );
 
   const openInvoicePreview = useCallback(
@@ -865,6 +913,102 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, notify, state.payments]
   );
 
+  const upsertExpense = useCallback(
+    (input: UpsertExpenseInput) => {
+      if (!canManageExpenses(currentUser)) {
+        return { ok: false, error: 'Only Admin can manage studio expenses.' };
+      }
+      const now = new Date().toISOString();
+      const res = applyUpsertExpense(state, input, now, makeId, currentUser);
+      if (!res.expense) {
+        return { ok: false, error: res.error || 'Could not save expense.' };
+      }
+      setState(res.state);
+      notify(
+        res.isNew ? 'Expense logged' : 'Expense updated',
+        `${res.expense.title} · ${formatINR(res.expense.amountPaise)}`
+      );
+      return { ok: true, expense: res.expense };
+    },
+    [currentUser, notify, state]
+  );
+
+  const markExpensePaid = useCallback(
+    (expenseId: string) => {
+      if (!canManageExpenses(currentUser)) return;
+      const target = (state.expenses ?? []).find((e) => e.id === expenseId);
+      const now = new Date().toISOString();
+      setState((prev) => applyMarkExpensePaid(prev, expenseId, now, currentUser));
+      if (target) {
+        notify('Marked as paid', `${target.title} (${formatINR(target.amountPaise)})`);
+      }
+    },
+    [currentUser, notify, state.expenses]
+  );
+
+  const deleteExpense = useCallback(
+    (expenseId: string) => {
+      if (!canManageExpenses(currentUser)) return;
+      setState((prev) => applyDeleteExpense(prev, expenseId, currentUser));
+      notify('Expense deleted', undefined, 'info');
+    },
+    [currentUser, notify]
+  );
+
+  const repeatRecurringExpenses = useCallback(
+    (
+      items: Array<{ sourceExpenseId: string; amountPaise: number }>,
+      targetMonth: string,
+      status: ExpenseStatus = 'pending'
+    ): StudioExpense[] => {
+      if (!canManageExpenses(currentUser)) return [];
+      const now = new Date().toISOString();
+      const res = applyRepeatRecurringExpenses(
+        state,
+        items,
+        targetMonth,
+        status,
+        now,
+        makeId,
+        currentUser
+      );
+      if (res.created.length > 0) {
+        setState(res.state);
+        notify(
+          `Logged ${res.created.length} recurring bill${res.created.length === 1 ? '' : 's'}`,
+          `Added for ${targetMonth} (${status === 'paid' ? 'Paid' : 'Pending'}).`
+        );
+      }
+      return res.created;
+    },
+    [currentUser, notify, state]
+  );
+
+  const addExpenseCategory = useCallback(
+    (label: string) => {
+      if (!canManageExpenses(currentUser)) {
+        return { ok: false, error: 'Only Admin can add categories.' };
+      }
+      const res = applyAddCustomExpenseCategory(state, label, currentUser);
+      if (!res.category) {
+        return { ok: false, error: res.error || 'Could not add category.' };
+      }
+      setState(res.state);
+      notify('Category added', res.category.label);
+      return { ok: true, category: res.category };
+    },
+    [currentUser, notify, state]
+  );
+
+  const deleteExpenseCategory = useCallback(
+    (categoryId: string) => {
+      if (!canManageExpenses(currentUser)) return;
+      setState((prev) => applyDeleteCustomExpenseCategory(prev, categoryId, currentUser));
+      notify('Custom category removed', undefined, 'info');
+    },
+    [currentUser, notify]
+  );
+
   const updateTemplate = useCallback(
     (template: WhatsAppTemplate) => {
       if (!isAdmin) return;
@@ -1087,6 +1231,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       bookingsStaffFilter,
       setBookingsStaffFilter,
       viewStaffBookings,
+      expenseSalaryPreset,
+      openLogSalaryFlow,
       previewInvoiceId,
       openInvoicePreview,
       closeInvoicePreview,
@@ -1116,6 +1262,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       findSlotConflicts,
       recordPayment,
       deletePayment,
+      upsertExpense,
+      markExpensePaid,
+      deleteExpense,
+      repeatRecurringExpenses,
+      addExpenseCategory,
+      deleteExpenseCategory,
       updateTemplate,
       buildRenderedWhatsAppMessage,
       sendWhatsAppManual,
@@ -1149,6 +1301,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       bookingsStaffFilter,
       setBookingsStaffFilter,
       viewStaffBookings,
+      expenseSalaryPreset,
+      openLogSalaryFlow,
       previewInvoiceId,
       openInvoicePreview,
       closeInvoicePreview,
@@ -1178,6 +1332,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       findSlotConflicts,
       recordPayment,
       deletePayment,
+      upsertExpense,
+      markExpensePaid,
+      deleteExpense,
+      repeatRecurringExpenses,
+      addExpenseCategory,
+      deleteExpenseCategory,
       updateTemplate,
       buildRenderedWhatsAppMessage,
       sendWhatsAppManual,

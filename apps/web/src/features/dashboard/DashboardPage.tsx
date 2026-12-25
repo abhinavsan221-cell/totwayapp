@@ -8,6 +8,8 @@ import {
   IndianRupee,
   MessageCircle,
   Plus,
+  Receipt,
+  TrendingUp,
 } from 'lucide-react';
 import {
   Area,
@@ -80,6 +82,13 @@ export const DashboardPage: React.FC = () => {
     const totalRevenuePaise = activeBookings.reduce((sum, b) => sum + b.amountPaidPaise, 0);
     const pendingBalancePaise = activeBookings.reduce((sum, b) => sum + b.balanceDuePaise, 0);
     const pendingBookingsCount = activeBookings.filter((b) => b.balanceDuePaise > 0).length;
+    const allExpenses = state.expenses ?? [];
+    const totalPaidExpensesPaise = allExpenses
+      .filter((e) => e.status === 'paid')
+      .reduce((sum, e) => sum + e.amountPaise, 0);
+    const pendingExpensesList = allExpenses.filter((e) => e.status === 'pending');
+    const pendingExpensesPaise = pendingExpensesList.reduce((sum, e) => sum + e.amountPaise, 0);
+    const netProfitPaise = totalRevenuePaise - totalPaidExpensesPaise;
 
     return {
       todayCount,
@@ -90,13 +99,17 @@ export const DashboardPage: React.FC = () => {
       totalRevenuePaise,
       pendingBalancePaise,
       pendingBookingsCount,
+      totalPaidExpensesPaise,
+      pendingExpensesPaise,
+      pendingExpensesCount: pendingExpensesList.length,
+      netProfitPaise,
     };
-  }, [state.bookings, state.customers.length, todayISO]);
+  }, [state.bookings, state.customers.length, state.expenses, todayISO]);
 
-  // Last 6 Months Revenue Chart (excludes cancelled bookings, zero double counting)
+  // Last 6 Months Revenue vs. Paid Expenses Chart
   const monthlyChartData = useMemo<MonthlyChartPoint[]>(
-    () => computeMonthlyRevenueSeries(state.bookings),
-    [state.bookings]
+    () => computeMonthlyRevenueSeries(state.bookings, state.expenses ?? []),
+    [state.bookings, state.expenses]
   );
 
   // Max 4 Today & Upcoming Shoots
@@ -126,6 +139,7 @@ export const DashboardPage: React.FC = () => {
   }, [state.customers]);
 
   const primaryStroke = theme === 'dark' ? '#C49A6C' : '#A87C51';
+  const expenseStroke = theme === 'dark' ? '#E57373' : '#C25B4E';
   const gridStroke = theme === 'dark' ? '#2E251F' : '#EAE4DE';
   const axisTickColor = theme === 'dark' ? '#A89B92' : '#6D6059';
 
@@ -232,18 +246,94 @@ export const DashboardPage: React.FC = () => {
         </Card>
       </section>
 
+      {/* Studio Profit & Expenses Strip */}
+      <section aria-label="Studio expenses and net profit" className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <Card
+          onClick={() => setActiveNav('expenses')}
+          className="p-5 flex items-center justify-between gap-4 group"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-muted)]">
+              <Receipt className="w-3.5 h-3.5 text-[var(--primary)]" />
+              <span>Studio Expenses</span>
+            </div>
+            <div className="font-heading text-2xl sm:text-3xl text-[var(--fg)] tabular-nums mt-2 leading-none truncate">
+              {formatINR(metrics.totalPaidExpensesPaise)}
+            </div>
+            <p className="text-xs text-[var(--fg-subtle)] mt-2 tabular-nums">
+              {metrics.pendingExpensesCount > 0
+                ? `${formatINR(metrics.pendingExpensesPaise)} in ${metrics.pendingExpensesCount} pending bill${
+                    metrics.pendingExpensesCount === 1 ? '' : 's'
+                  }`
+                : 'Salaries, rent, props & studio bills'}
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--primary)] shrink-0">
+            Manage
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </span>
+        </Card>
+
+        <Card
+          onClick={() => setActiveNav('expenses')}
+          className="p-5 flex items-center justify-between gap-4 group"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fg-muted)]">
+              <TrendingUp
+                className={`w-3.5 h-3.5 ${
+                  metrics.netProfitPaise >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'
+                }`}
+              />
+              <span>Net Profit</span>
+            </div>
+            <div
+              className={`font-heading text-2xl sm:text-3xl tabular-nums mt-2 leading-none truncate ${
+                metrics.netProfitPaise >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'
+              }`}
+            >
+              {metrics.netProfitPaise < 0 ? '−' : ''}
+              {formatINR(Math.abs(metrics.netProfitPaise))}
+            </div>
+            <p className="text-xs text-[var(--fg-subtle)] mt-2">
+              Collected revenue minus paid studio expenses
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--primary)] shrink-0">
+            P&amp;L
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </span>
+        </Card>
+      </section>
+
       {/* Main 2-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Monthly Revenue + Today & Upcoming Shoots */}
         <div className="lg:col-span-7 space-y-6">
-          {/* Monthly Revenue Chart */}
+          {/* Monthly Revenue vs Expenses Chart */}
           <Card className="p-6">
-            <div className="flex items-baseline justify-between gap-2 mb-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-5">
               <div>
-                <h2 className="font-heading text-xl text-[var(--fg)]">Monthly Revenue</h2>
+                <h2 className="font-heading text-xl text-[var(--fg)]">Revenue vs. Expenses</h2>
                 <p className="text-xs text-[var(--fg-muted)] mt-0.5">
-                  Collected payments over the last 6 months
+                  Collected payments compared with paid studio expenses (last 6 months)
                 </p>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] text-[var(--fg-muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: primaryStroke }}
+                  />
+                  Revenue
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: expenseStroke }}
+                  />
+                  Expenses
+                </span>
               </div>
             </div>
 
@@ -257,6 +347,10 @@ export const DashboardPage: React.FC = () => {
                     <linearGradient id="totwayRevenueFill" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor={primaryStroke} stopOpacity={0.28} />
                       <stop offset="95%" stopColor={primaryStroke} stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="totwayExpenseFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor={expenseStroke} stopOpacity={0.2} />
+                      <stop offset="95%" stopColor={expenseStroke} stopOpacity={0.01} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
@@ -280,12 +374,25 @@ export const DashboardPage: React.FC = () => {
                       const point = payload[0]?.payload as MonthlyChartPoint | undefined;
                       if (!point) return null;
                       return (
-                        <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-lg px-3.5 py-2.5 text-xs space-y-1">
+                        <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-lg px-3.5 py-2.5 text-xs space-y-1 tabular-nums">
                           <div className="font-medium text-[var(--fg)]">
                             {label} · {point.shoots} shoot{point.shoots === 1 ? '' : 's'}
                           </div>
-                          <div className="font-semibold text-[var(--primary)] tabular-nums">
-                            {formatINR(point.collectedPaise)}
+                          <div className="text-[var(--primary)] font-semibold">
+                            Revenue: {formatINR(point.collectedPaise)}
+                          </div>
+                          <div style={{ color: expenseStroke }} className="font-medium">
+                            Expenses: {formatINR(point.expensesPaise)}
+                          </div>
+                          <div
+                            className={`pt-1 border-t border-[var(--border-subtle)] font-semibold ${
+                              point.netProfitPaise >= 0
+                                ? 'text-[var(--success)]'
+                                : 'text-[var(--danger)]'
+                            }`}
+                          >
+                            Net: {point.netProfitPaise < 0 ? '−' : ''}
+                            {formatINR(Math.abs(point.netProfitPaise))}
                           </div>
                         </div>
                       );
@@ -297,6 +404,14 @@ export const DashboardPage: React.FC = () => {
                     stroke={primaryStroke}
                     strokeWidth={2.5}
                     fill="url(#totwayRevenueFill)"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="expensesRupees"
+                    stroke={expenseStroke}
+                    strokeWidth={2}
+                    strokeDasharray="4 3"
+                    fill="url(#totwayExpenseFill)"
                   />
                 </AreaChart>
               </ResponsiveContainer>

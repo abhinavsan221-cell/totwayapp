@@ -39,6 +39,9 @@ export interface MonthlyBucketSummary {
   gstPaise: number;
   collectedPaise: number;
   pendingPaise: number;
+  paidExpensesPaise: number;
+  pendingExpensesPaise: number;
+  netProfitPaise: number;
 }
 
 export interface StudioExcelDatasets {
@@ -47,9 +50,22 @@ export interface StudioExcelDatasets {
   bookingRows: Record<string, unknown>[];
   paymentRows: Record<string, unknown>[];
   hospitalRows: Record<string, unknown>[];
+  expenseRows: Record<string, unknown>[];
   filename: string;
   bookingsExported: number;
   customersExported: number;
+  expensesExported: number;
+}
+
+export interface ExpensesExcelDatasets {
+  monthlySummaryRows: Record<string, unknown>[];
+  categoryRows: Record<string, unknown>[];
+  salaryRows: Record<string, unknown>[];
+  ledgerRows: Record<string, unknown>[];
+  filename: string;
+  expensesExported: number;
+  totalPaidPaise: number;
+  totalPendingPaise: number;
 }
 
 function parseYearMonth(isoDate: string): { year: number; monthIndex: number } | null {
@@ -83,6 +99,10 @@ export function getAvailableReportYears(state: DemoStoreState): number[] {
     const ym = parseYearMonth(p.paidAt);
     if (ym) years.add(ym.year);
   }
+  for (const e of state.expenses ?? []) {
+    const ym = parseYearMonth(e.expenseDate);
+    if (ym) years.add(ym.year);
+  }
   return Array.from(years).sort((a, b) => b - a);
 }
 
@@ -94,14 +114,21 @@ export function computeMonthlyBreakdown(
   filteredBookingsCount: number;
   filteredCustomersCount: number;
   filteredPaymentsCount: number;
+  filteredExpensesCount: number;
   totalBilledPaise: number;
   totalCollectedPaise: number;
   totalPendingPaise: number;
+  totalPaidExpensesPaise: number;
+  totalPendingExpensesPaise: number;
+  totalNetProfitPaise: number;
 } {
   const bucketMap = new Map<string, MonthlyBucketSummary>();
   const customerIdSet = new Set(state.customers.map((c) => c.id));
   const filteredBookings = state.bookings.filter((b) => matchesFilter(b.shootDate, filter));
   const filteredPayments = state.payments.filter((p) => matchesFilter(p.paidAt, filter));
+  const filteredExpenses = (state.expenses ?? []).filter((e) =>
+    matchesFilter(e.expenseDate, filter)
+  );
 
   const matchedCustomerIds = new Set<string>();
   for (const b of filteredBookings) {
@@ -115,25 +142,36 @@ export function computeMonthlyBreakdown(
     }
   }
 
+  const ensureBucket = (ym: { year: number; monthIndex: number }): MonthlyBucketSummary => {
+    const key = `${ym.year}-${String(ym.monthIndex + 1).padStart(2, '0')}`;
+    let existing = bucketMap.get(key);
+    if (!existing) {
+      existing = {
+        year: ym.year,
+        monthIndex: ym.monthIndex,
+        monthName: MONTH_NAMES[ym.monthIndex]!,
+        key,
+        bookingsCount: 0,
+        completedCount: 0,
+        billedPaise: 0,
+        discountPaise: 0,
+        gstPaise: 0,
+        collectedPaise: 0,
+        pendingPaise: 0,
+        paidExpensesPaise: 0,
+        pendingExpensesPaise: 0,
+        netProfitPaise: 0,
+      };
+      bucketMap.set(key, existing);
+    }
+    return existing;
+  };
+
   for (const b of filteredBookings) {
     if (b.status === 'cancelled') continue;
     const ym = parseYearMonth(b.shootDate);
     if (!ym) continue;
-    const key = `${ym.year}-${String(ym.monthIndex + 1).padStart(2, '0')}`;
-    const existing = bucketMap.get(key) ?? {
-      year: ym.year,
-      monthIndex: ym.monthIndex,
-      monthName: MONTH_NAMES[ym.monthIndex]!,
-      key,
-      bookingsCount: 0,
-      completedCount: 0,
-      billedPaise: 0,
-      discountPaise: 0,
-      gstPaise: 0,
-      collectedPaise: 0,
-      pendingPaise: 0,
-    };
-
+    const existing = ensureBucket(ym);
     existing.bookingsCount += 1;
     if (b.status === 'completed') existing.completedCount += 1;
     existing.billedPaise += b.finalAmountPaise;
@@ -141,26 +179,46 @@ export function computeMonthlyBreakdown(
     existing.gstPaise += b.cgstPaise + b.sgstPaise + b.igstPaise;
     existing.collectedPaise += b.amountPaidPaise;
     existing.pendingPaise += b.balanceDuePaise;
-    bucketMap.set(key, existing);
+  }
+
+  for (const e of filteredExpenses) {
+    const ym = parseYearMonth(e.expenseDate);
+    if (!ym) continue;
+    const existing = ensureBucket(ym);
+    if (e.status === 'paid') {
+      existing.paidExpensesPaise += e.amountPaise;
+    } else {
+      existing.pendingExpensesPaise += e.amountPaise;
+    }
   }
 
   // Strictly ordered Year -> Month chronological
-  const buckets = Array.from(bucketMap.values()).sort((a, b) =>
-    a.year !== b.year ? a.year - b.year : a.monthIndex - b.monthIndex
-  );
+  const buckets = Array.from(bucketMap.values())
+    .map((b) => ({
+      ...b,
+      netProfitPaise: b.collectedPaise - b.paidExpensesPaise,
+    }))
+    .sort((a, b) => (a.year !== b.year ? a.year - b.year : a.monthIndex - b.monthIndex));
 
   const totalBilledPaise = buckets.reduce((s, r) => s + r.billedPaise, 0);
   const totalCollectedPaise = buckets.reduce((s, r) => s + r.collectedPaise, 0);
   const totalPendingPaise = buckets.reduce((s, r) => s + r.pendingPaise, 0);
+  const totalPaidExpensesPaise = buckets.reduce((s, r) => s + r.paidExpensesPaise, 0);
+  const totalPendingExpensesPaise = buckets.reduce((s, r) => s + r.pendingExpensesPaise, 0);
+  const totalNetProfitPaise = totalCollectedPaise - totalPaidExpensesPaise;
 
   return {
     buckets,
     filteredBookingsCount: filteredBookings.filter((b) => b.status !== 'cancelled').length,
     filteredCustomersCount: matchedCustomerIds.size,
     filteredPaymentsCount: filteredPayments.length,
+    filteredExpensesCount: filteredExpenses.length,
     totalBilledPaise,
     totalCollectedPaise,
     totalPendingPaise,
+    totalPaidExpensesPaise,
+    totalPendingExpensesPaise,
+    totalNetProfitPaise,
   };
 }
 
@@ -176,7 +234,7 @@ export function buildStudioExcelDatasets(
 
   const summary = computeMonthlyBreakdown(state, filter);
 
-  // Sheet 1: Year & Monthly Summary
+  // Sheet 1: Year & Monthly Summary (with Expenses & Net Profit)
   const summaryRows: Record<string, unknown>[] = summary.buckets.map((row) => ({
     Year: row.year,
     Month: row.monthName,
@@ -187,6 +245,9 @@ export function buildStudioExcelDatasets(
     'Total GST (INR)': paiseToRupees(row.gstPaise),
     'Amount Collected (INR)': paiseToRupees(row.collectedPaise),
     'Pending Balance (INR)': paiseToRupees(row.pendingPaise),
+    'Paid Expenses (INR)': paiseToRupees(row.paidExpensesPaise),
+    'Pending Expenses (INR)': paiseToRupees(row.pendingExpensesPaise),
+    'Net Profit (INR)': paiseToRupees(row.netProfitPaise),
   }));
 
   if (summaryRows.length > 0) {
@@ -202,6 +263,9 @@ export function buildStudioExcelDatasets(
       'Total GST (INR)': paiseToRupees(summary.buckets.reduce((s, r) => s + r.gstPaise, 0)),
       'Amount Collected (INR)': paiseToRupees(summary.totalCollectedPaise),
       'Pending Balance (INR)': paiseToRupees(summary.totalPendingPaise),
+      'Paid Expenses (INR)': paiseToRupees(summary.totalPaidExpensesPaise),
+      'Pending Expenses (INR)': paiseToRupees(summary.totalPendingExpensesPaise),
+      'Net Profit (INR)': paiseToRupees(summary.totalNetProfitPaise),
     });
   } else {
     summaryRows.push({
@@ -214,6 +278,9 @@ export function buildStudioExcelDatasets(
       'Total GST (INR)': 0,
       'Amount Collected (INR)': 0,
       'Pending Balance (INR)': 0,
+      'Paid Expenses (INR)': 0,
+      'Pending Expenses (INR)': 0,
+      'Net Profit (INR)': 0,
     });
   }
 
@@ -386,6 +453,10 @@ export function buildStudioExcelDatasets(
         (row['Total Shoots'] as number) > 0 || (filter.year === 'all' && filter.month === 'all')
     );
 
+  // Sheet 6: Studio Expenses (Year -> Month -> Date ascending)
+  const expenseDatasets = buildExpensesExcelDatasets(state, filter);
+  const expenseRows = expenseDatasets.ledgerRows;
+
   const brandSlug = (state.settings.business.name || 'Totway-Studios')
     .trim()
     .replace(/[^a-zA-Z0-9]+/g, '-');
@@ -400,9 +471,210 @@ export function buildStudioExcelDatasets(
     bookingRows,
     paymentRows,
     hospitalRows,
+    expenseRows,
     filename,
     bookingsExported: sortedBookings.length,
     customersExported: customerRows.length,
+    expensesExported: expenseRows.length,
+  };
+}
+
+/**
+ * Dedicated Year & Month-ordered Studio Expenses workbook datasets (4 sheets):
+ * 1. Monthly Expense Summary (Year -> Month + GRAND TOTAL)
+ * 2. Category Breakdown
+ * 3. Staff Salaries
+ * 4. Expenses Ledger
+ */
+export function buildExpensesExcelDatasets(
+  state: DemoStoreState,
+  filter: ExcelExportFilter
+): ExpensesExcelDatasets {
+  const sortedExpenses = (state.expenses ?? [])
+    .filter((e) => matchesFilter(e.expenseDate, filter))
+    .slice()
+    .sort((a, b) =>
+      a.expenseDate !== b.expenseDate
+        ? a.expenseDate.localeCompare(b.expenseDate)
+        : a.title.localeCompare(b.title)
+    );
+
+  // Sheet 1: Monthly Expense Summary
+  const monthMap = new Map<
+    string,
+    {
+      year: number;
+      monthIndex: number;
+      monthName: string;
+      entries: number;
+      salariesPaise: number;
+      operatingPaise: number;
+      paidPaise: number;
+      pendingPaise: number;
+      totalPaise: number;
+    }
+  >();
+
+  for (const e of sortedExpenses) {
+    const ym = parseYearMonth(e.expenseDate);
+    if (!ym) continue;
+    const key = `${ym.year}-${String(ym.monthIndex + 1).padStart(2, '0')}`;
+    const existing = monthMap.get(key) ?? {
+      year: ym.year,
+      monthIndex: ym.monthIndex,
+      monthName: MONTH_NAMES[ym.monthIndex]!,
+      entries: 0,
+      salariesPaise: 0,
+      operatingPaise: 0,
+      paidPaise: 0,
+      pendingPaise: 0,
+      totalPaise: 0,
+    };
+    existing.entries += 1;
+    if (e.categoryId === 'staff_salaries') existing.salariesPaise += e.amountPaise;
+    else existing.operatingPaise += e.amountPaise;
+    if (e.status === 'paid') existing.paidPaise += e.amountPaise;
+    else existing.pendingPaise += e.amountPaise;
+    existing.totalPaise += e.amountPaise;
+    monthMap.set(key, existing);
+  }
+
+  const orderedMonths = Array.from(monthMap.values()).sort((a, b) =>
+    a.year !== b.year ? a.year - b.year : a.monthIndex - b.monthIndex
+  );
+
+  const totalPaidPaise = orderedMonths.reduce((s, r) => s + r.paidPaise, 0);
+  const totalPendingPaise = orderedMonths.reduce((s, r) => s + r.pendingPaise, 0);
+  const totalAllPaise = orderedMonths.reduce((s, r) => s + r.totalPaise, 0);
+
+  const monthlySummaryRows: Record<string, unknown>[] = orderedMonths.map((row) => ({
+    Year: row.year,
+    Month: row.monthName,
+    Entries: row.entries,
+    'Staff Salaries (INR)': paiseToRupees(row.salariesPaise),
+    'Operating Expenses (INR)': paiseToRupees(row.operatingPaise),
+    'Paid Total (INR)': paiseToRupees(row.paidPaise),
+    'Pending Bills (INR)': paiseToRupees(row.pendingPaise),
+    'Total Expenses (INR)': paiseToRupees(row.totalPaise),
+  }));
+
+  if (monthlySummaryRows.length > 0) {
+    monthlySummaryRows.push({
+      Year: 'GRAND TOTAL',
+      Month: '',
+      Entries: orderedMonths.reduce((s, r) => s + r.entries, 0),
+      'Staff Salaries (INR)': paiseToRupees(
+        orderedMonths.reduce((s, r) => s + r.salariesPaise, 0)
+      ),
+      'Operating Expenses (INR)': paiseToRupees(
+        orderedMonths.reduce((s, r) => s + r.operatingPaise, 0)
+      ),
+      'Paid Total (INR)': paiseToRupees(totalPaidPaise),
+      'Pending Bills (INR)': paiseToRupees(totalPendingPaise),
+      'Total Expenses (INR)': paiseToRupees(totalAllPaise),
+    });
+  } else {
+    monthlySummaryRows.push({
+      Year: filter.year === 'all' ? 'All' : filter.year,
+      Month: filter.month === 'all' ? 'All' : MONTH_NAMES[filter.month - 1],
+      Entries: 0,
+      'Staff Salaries (INR)': 0,
+      'Operating Expenses (INR)': 0,
+      'Paid Total (INR)': 0,
+      'Pending Bills (INR)': 0,
+      'Total Expenses (INR)': 0,
+    });
+  }
+
+  // Sheet 2: Category Breakdown
+  const catMap = new Map<
+    string,
+    { label: string; entries: number; paidPaise: number; pendingPaise: number; totalPaise: number }
+  >();
+  for (const e of sortedExpenses) {
+    const existing = catMap.get(e.categoryId) ?? {
+      label: e.categoryLabel,
+      entries: 0,
+      paidPaise: 0,
+      pendingPaise: 0,
+      totalPaise: 0,
+    };
+    existing.entries += 1;
+    if (e.status === 'paid') existing.paidPaise += e.amountPaise;
+    else existing.pendingPaise += e.amountPaise;
+    existing.totalPaise += e.amountPaise;
+    catMap.set(e.categoryId, existing);
+  }
+
+  const categoryRows: Record<string, unknown>[] = Array.from(catMap.values())
+    .sort((a, b) => b.totalPaise - a.totalPaise)
+    .map((c) => ({
+      Category: c.label,
+      Entries: c.entries,
+      'Paid (INR)': paiseToRupees(c.paidPaise),
+      'Pending (INR)': paiseToRupees(c.pendingPaise),
+      'Total (INR)': paiseToRupees(c.totalPaise),
+      '% of Total':
+        totalAllPaise > 0 ? `${Math.round((c.totalPaise / totalAllPaise) * 1000) / 10}%` : '0%',
+    }));
+
+  // Sheet 3: Staff Salaries
+  const salaryRows: Record<string, unknown>[] = sortedExpenses
+    .filter((e) => e.categoryId === 'staff_salaries' || Boolean(e.staffId))
+    .map((e) => {
+      const ym = parseYearMonth(e.expenseDate);
+      return {
+        Year: ym?.year ?? '',
+        Month: ym ? MONTH_NAMES[ym.monthIndex] : '',
+        'Salary Month': e.billingMonth || e.expenseDate.slice(0, 7),
+        Date: e.expenseDate,
+        'Staff Member': e.staffName || e.vendorName || e.title,
+        Title: e.title,
+        'Payment Method': PAYMENT_METHOD_LABELS[e.paymentMethod],
+        Status: e.status === 'paid' ? 'Paid' : 'Pending',
+        'Reference No': e.referenceNo ?? '',
+        'Amount (INR)': paiseToRupees(e.amountPaise),
+        Notes: e.notes ?? '',
+      };
+    });
+
+  // Sheet 4: Full Expenses Ledger
+  const ledgerRows: Record<string, unknown>[] = sortedExpenses.map((e) => {
+    const ym = parseYearMonth(e.expenseDate);
+    return {
+      Year: ym?.year ?? '',
+      Month: ym ? MONTH_NAMES[ym.monthIndex] : '',
+      Date: e.expenseDate,
+      Title: e.title,
+      Category: e.categoryLabel,
+      'Staff / Vendor': e.staffName || e.vendorName || '',
+      'Salary / Bill Month': e.billingMonth ?? '',
+      'Payment Method': PAYMENT_METHOD_LABELS[e.paymentMethod],
+      Status: e.status === 'paid' ? 'Paid' : 'Pending',
+      Recurring: e.isRecurringMonthly ? 'Monthly' : 'One-time',
+      'Reference No': e.referenceNo ?? '',
+      'Amount (INR)': paiseToRupees(e.amountPaise),
+      Notes: e.notes ?? '',
+    };
+  });
+
+  const brandSlug = (state.settings.business.name || 'Totway-Studios')
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '-');
+  const yearSlug = filter.year === 'all' ? 'All-Years' : String(filter.year);
+  const monthSlug =
+    filter.month === 'all' ? 'All-Months' : MONTH_NAMES[filter.month - 1]!;
+  const filename = `${brandSlug}-Expenses-${yearSlug}-${monthSlug}.xlsx`;
+
+  return {
+    monthlySummaryRows,
+    categoryRows,
+    salaryRows,
+    ledgerRows,
+    filename,
+    expensesExported: sortedExpenses.length,
+    totalPaidPaise,
+    totalPendingPaise,
   };
 }
 
@@ -463,10 +735,60 @@ export function downloadStudioExcelReport(
   wsHospitals['!cols'] = autoFitColumns(data.hospitalRows);
   XLSX.utils.book_append_sheet(wb, wsHospitals, 'Hospitals');
 
+  const wsExpenses = XLSX.utils.json_to_sheet(
+    data.expenseRows.length > 0
+      ? data.expenseRows
+      : [{ Info: 'No studio expenses found for selected period.' }]
+  );
+  wsExpenses['!cols'] = autoFitColumns(data.expenseRows);
+  XLSX.utils.book_append_sheet(wb, wsExpenses, 'Expenses');
+
   XLSX.writeFile(wb, data.filename);
   return {
     filename: data.filename,
     bookingsExported: data.bookingsExported,
     customersExported: data.customersExported,
+  };
+}
+
+export function downloadExpensesExcelReport(
+  state: DemoStoreState,
+  filter: ExcelExportFilter
+): { filename: string; expensesExported: number } {
+  const data = buildExpensesExcelDatasets(state, filter);
+  const wb = XLSX.utils.book_new();
+
+  const wsMonthly = XLSX.utils.json_to_sheet(data.monthlySummaryRows);
+  wsMonthly['!cols'] = autoFitColumns(data.monthlySummaryRows);
+  XLSX.utils.book_append_sheet(wb, wsMonthly, 'Monthly Expense Summary');
+
+  const wsCategories = XLSX.utils.json_to_sheet(
+    data.categoryRows.length > 0
+      ? data.categoryRows
+      : [{ Info: 'No expenses found for selected period.' }]
+  );
+  wsCategories['!cols'] = autoFitColumns(data.categoryRows);
+  XLSX.utils.book_append_sheet(wb, wsCategories, 'Category Breakdown');
+
+  const wsSalaries = XLSX.utils.json_to_sheet(
+    data.salaryRows.length > 0
+      ? data.salaryRows
+      : [{ Info: 'No staff salary entries for selected period.' }]
+  );
+  wsSalaries['!cols'] = autoFitColumns(data.salaryRows);
+  XLSX.utils.book_append_sheet(wb, wsSalaries, 'Staff Salaries');
+
+  const wsLedger = XLSX.utils.json_to_sheet(
+    data.ledgerRows.length > 0
+      ? data.ledgerRows
+      : [{ Info: 'No expenses found for selected period.' }]
+  );
+  wsLedger['!cols'] = autoFitColumns(data.ledgerRows);
+  XLSX.utils.book_append_sheet(wb, wsLedger, 'Expenses Ledger');
+
+  XLSX.writeFile(wb, data.filename);
+  return {
+    filename: data.filename,
+    expensesExported: data.expensesExported,
   };
 }

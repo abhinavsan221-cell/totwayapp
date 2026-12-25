@@ -7,6 +7,7 @@ import { BookingsPage } from './features/bookings/BookingsPage';
 import { CustomersPage } from './features/customers/CustomersPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { StaffDashboardPage } from './features/dashboard/StaffDashboardPage';
+import { ExpensesPage } from './features/expenses/ExpensesPage';
 import { HospitalsPage } from './features/hospitals/HospitalsPage';
 import { InvoicePreviewModal } from './features/invoices/InvoicePreviewModal';
 import { InvoicesPage } from './features/invoices/InvoicesPage';
@@ -71,6 +72,8 @@ function renderActiveModule(
     case 'invoices':
     case 'payments':
       return <InvoicesPage initialTab={activeNav === 'payments' ? 'payments' : 'invoices'} />;
+    case 'expenses':
+      return <ExpensesPage />;
     case 'whatsapp':
       return <WhatsAppPage />;
     case 'team':

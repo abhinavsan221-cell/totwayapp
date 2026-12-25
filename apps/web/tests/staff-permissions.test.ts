@@ -86,6 +86,7 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
       'offers',
       'invoices',
       'payments',
+      'expenses',
       'whatsapp',
       'galleries',
       'team',

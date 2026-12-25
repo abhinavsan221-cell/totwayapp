@@ -75,7 +75,8 @@ Every architectural decision below enforces the exact privacy and role-isolation
 | Route Group | Admin | Staff (Server-Enforced in Worker) |
 | :--- | :--- | :--- |
 | `POST /api/auth/login`, `/logout`, `GET /api/auth/me` | Full (`role='admin'`) | Active `staff_users` only (`role='staff'`, `staff_id`); inactive returns `403` |
-| `GET /api/dashboard/*`, `GET /api/reports/excel` | Full | `403 Forbidden` |
+| `GET /api/dashboard/*`, `GET /api/reports/excel`, `GET /api/reports/expenses-excel` | Full | `403 Forbidden` |
+| `GET/POST/PATCH/DELETE /api/expenses/*` | Full (salaries, rent, props, recurring, receipt images on R2) | `403 Forbidden` |
 | `GET/POST/PATCH/DELETE /api/staff/*`, `/api/settings/*` | Full | `403 Forbidden` |
 | `GET /api/customers` (directory), `POST/PATCH/DELETE /api/customers/*` | Full | `403 Forbidden` (wizard uses minimal `GET /api/customers/lookup` + inline booking creation) |
 | `GET /api/bookings` | All + optional `?staff=` filter | Scoped to `WHERE COALESCE(assigned_to_id, created_by_id) = session.staff_id` |
@@ -321,6 +322,27 @@ erDiagram
         text collected_by_id
         text collected_by_name
         text created_at
+    }
+
+    expenses {
+        text id PK
+        text title
+        text category_id
+        text category_label
+        integer amount_paise
+        text expense_date
+        text payment_method
+        text status
+        integer is_recurring_monthly
+        text staff_id FK
+        text staff_name
+        text billing_month
+        text vendor_name
+        text reference_no
+        text receipt_r2_key
+        text notes
+        text created_at
+        text updated_at
     }
 
     whatsapp_templates {

@@ -35,6 +35,37 @@ export type WhatsAppEventKey =
 
 export type UserRole = 'admin' | 'staff';
 
+export type ExpenseStatus = 'paid' | 'pending';
+
+export interface ExpenseCategoryItem {
+  id: string;
+  label: string;
+  isBuiltIn: boolean;
+}
+
+export interface StudioExpense {
+  id: string;
+  title: string;
+  categoryId: string;
+  categoryLabel: string;
+  amountPaise: number;
+  expenseDate: string; // YYYY-MM-DD
+  paymentMethod: PaymentMethod;
+  status: ExpenseStatus;
+  isRecurringMonthly: boolean;
+  /** Optional link to a staff member (primarily for Staff Salaries) */
+  staffId?: string;
+  staffName?: string;
+  /** Optional YYYY-MM tag for salaries or monthly bills */
+  billingMonth?: string;
+  vendorName?: string;
+  referenceNo?: string;
+  receiptPhotoUrl?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AdminUser {
   id: string;
   email: string;
@@ -348,6 +379,9 @@ export interface AppSettings {
     driveRootFolderUrl: string;
     driveFolderNamingPattern: string;
     driveApiAutoCreateEnabled: boolean;
+  };
+  expenses: {
+    customCategories: ExpenseCategoryItem[];
   };
   security: {
     adminEmail: string;

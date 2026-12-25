@@ -16,6 +16,7 @@ export type AppNavSection =
   | 'offers'
   | 'invoices'
   | 'payments'
+  | 'expenses'
   | 'whatsapp'
   | 'galleries'
   | 'team'
@@ -216,5 +217,9 @@ export function canManageStaff(user: SessionUser | null | undefined): boolean {
 }
 
 export function canExportExcel(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin';
+}
+
+export function canManageExpenses(user: SessionUser | null | undefined): boolean {
   return user?.role === 'admin';
 }

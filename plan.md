@@ -53,7 +53,7 @@ Upon your approval, we will define and coordinate **5 dedicated specialist subag
 
 | Area | Admin | Staff |
 | :--- | :--- | :--- |
-| Admin Dashboard, Customers page, Packages & Offers, Invoices & Payments ledger, Team Hub, Settings, Excel Export | Full access | Hidden / blocked (`403` in Phase 3 API) |
+| Admin Dashboard, Customers page, Packages & Offers, Invoices & Payments ledger, **Expense Tracker**, Team Hub, Settings, Excel Export | Full access | Hidden / blocked (`403` in Phase 3 API) |
 | Staff Field Home (`Today's Shoots`, 3 quick action tiles, pending balance strip) | Admin Dashboard | Dedicated Staff Home landing tab |
 | New booking (full 3-step wizard: custom price, coupons, advance, existing customers, Drive link) | Yes + Assign to Staff | Yes (assigned to self) |
 | View bookings (List & Calendar) | All + `By`/`Assigned` badge + Team filter | **Own & Admin-assigned bookings only** (`My Bookings`) |
@@ -69,7 +69,7 @@ Upon your approval, we will define and coordinate **5 dedicated specialist subag
 | WhatsApp: QR pairing, disconnect, simulate, template editing | Yes | **No (connection status view-only)** |
 | WhatsApp: message history | All + `Created by` badge | **Own sends only** |
 | Team & Staff hub (accounts, per-staff performance, revenue, dispatch board, 1-click "View Their Bookings") | Yes (`Team & Staff` + `Settings`) | No |
-| Excel export (5 sheets, Year & Month wise) | Full + `Created By` & `Assigned To` | Hidden / blocked |
+| Excel export (6 sheets, Year & Month wise + dedicated 4-sheet Expenses Excel) | Full + `Created By`, `Assigned To`, `Expenses` & `Net Profit` | Hidden / blocked |
 
 ---
 
@@ -147,7 +147,7 @@ Built against a clean `DataRepository` interface (`src/services/repository.ts`) 
   - Inactive or deleted staff accounts are rejected immediately on login and invalidated on every authenticated API request.
   - Login brute-force rate limiter (per-IP / email cooldown) + `POST /api/auth/change-password` + `POST /api/auth/logout-all`.
   - Global auth + RBAC middleware ensuring **zero public routes** exist beyond `/api/auth/login` and `/api/health`, with strict per-route role and resource-ownership enforcement:
-    - **Admin-only (`403` for Staff):** `/api/dashboard/*`, `/api/customers` (full directory & mutations), `/api/packages/*` (write), `/api/offers/*` (write), `/api/payments/*` (later payments & delete), `/api/invoices` (list all), `/api/reports/excel`, `/api/settings/*`, `/api/staff/*`, `/api/whatsapp/qr`, `/api/whatsapp/disconnect`, `/api/whatsapp/templates` (write), and all `DELETE` endpoints.
+    - **Admin-only (`403` for Staff):** `/api/dashboard/*`, `/api/customers` (full directory & mutations), `/api/packages/*` (write), `/api/offers/*` (write), `/api/payments/*` (later payments & delete), `/api/expenses/*`, `/api/invoices` (list all), `/api/reports/excel`, `/api/reports/expenses-excel`, `/api/settings/*`, `/api/staff/*`, `/api/whatsapp/qr`, `/api/whatsapp/disconnect`, `/api/whatsapp/templates` (write), and all `DELETE` endpoints.
     - **Staff-permitted (server-verified ownership + field whitelisting):**
       - `GET /api/customers/lookup`, `GET /api/packages?active=1`, `GET /api/offers?active=1` (read-only wizard lookups).
       - `GET /api/bookings` (filtered by `WHERE created_by_id = session.staff_id`), `POST /api/bookings` (server stamps `created_by_id` and `created_by_name`), `PATCH /api/bookings/:id` (verifies `booking.created_by_id === session.staff_id`, whitelists only `shootDate`, `shootTime`, `status !== 'cancelled'`, `babyName`, `babyPhotoUrl`, `notes`, `driveFolderUrl`).
