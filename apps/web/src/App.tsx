@@ -6,11 +6,13 @@ import { BookingFormModal } from './features/bookings/BookingFormModal';
 import { BookingsPage } from './features/bookings/BookingsPage';
 import { CustomersPage } from './features/customers/CustomersPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
+import { StaffDashboardPage } from './features/dashboard/StaffDashboardPage';
 import { HospitalsPage } from './features/hospitals/HospitalsPage';
 import { InvoicePreviewModal } from './features/invoices/InvoicePreviewModal';
 import { InvoicesPage } from './features/invoices/InvoicesPage';
 import { PackagesPage } from './features/packages/PackagesPage';
 import { SettingsPage } from './features/settings/SettingsPage';
+import { TeamPage } from './features/team/TeamPage';
 import { WhatsAppComposerModal } from './features/whatsapp/WhatsAppComposerModal';
 import { WhatsAppPage } from './features/whatsapp/WhatsAppPage';
 import { useStudio, type NavSection } from './store/StudioContext';
@@ -41,13 +43,15 @@ function renderActiveModule(
 ): React.ReactNode {
   if (isStaff) {
     switch (activeNav) {
+      case 'bookings':
+        return <BookingsPage />;
       case 'hospitals':
         return <HospitalsPage />;
       case 'whatsapp':
         return <WhatsAppPage />;
-      case 'bookings':
+      case 'dashboard':
       default:
-        return <BookingsPage />;
+        return <StaffDashboardPage />;
     }
   }
 
@@ -69,6 +73,8 @@ function renderActiveModule(
       return <InvoicesPage initialTab={activeNav === 'payments' ? 'payments' : 'invoices'} />;
     case 'whatsapp':
       return <WhatsAppPage />;
+    case 'team':
+      return <TeamPage />;
     case 'settings':
       return <SettingsPage onReplayIntro={onReplayIntro} />;
     default:

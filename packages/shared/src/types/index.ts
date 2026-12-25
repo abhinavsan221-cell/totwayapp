@@ -153,6 +153,9 @@ export interface Booking {
   notes?: string;
   createdById: string;
   createdByName: string;
+  /** Photographer/staff assigned to handle this shoot (defaults to creator; Admin can reassign). */
+  assignedToId?: string;
+  assignedToName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -236,6 +239,8 @@ export interface Payment {
   paymentType: PaymentType;
   paidAt: string;
   notes?: string;
+  collectedById?: string;
+  collectedByName?: string;
   createdAt: string;
 }
 

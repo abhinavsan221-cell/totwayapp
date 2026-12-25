@@ -408,6 +408,8 @@ function makeSeedBooking(params: {
   notes?: string;
   createdById?: string;
   createdByName?: string;
+  assignedToId?: string;
+  assignedToName?: string;
   createdAt: string;
 }): { booking: Booking; invoice: Invoice; payments: Payment[] } {
   const totalPaid = params.paymentsInput.reduce((sum, p) => sum + p.amountPaise, 0);
@@ -456,6 +458,8 @@ function makeSeedBooking(params: {
     notes: params.notes,
     createdById: params.createdById ?? 'admin',
     createdByName: params.createdByName ?? 'Admin',
+    assignedToId: params.assignedToId ?? params.createdById ?? 'admin',
+    assignedToName: params.assignedToName ?? params.createdByName ?? 'Admin',
     createdAt: params.createdAt,
     updatedAt: params.createdAt,
   };
@@ -751,6 +755,8 @@ export function createDemoTotwayState(): DemoStoreState {
         },
       ],
       notes: 'Baby slept peacefully through all 4 wrap changes!',
+      assignedToId: karthik.id,
+      assignedToName: karthik.name,
       createdAt: getRelativeDate(-4) + 'T14:30:00Z',
     }),
     // Upcoming booking (Megha - Hospital First Moments - Missing Drive Link!)
@@ -837,6 +843,8 @@ export function createDemoTotwayState(): DemoStoreState {
         },
       ],
       notes: 'Album delivered and loved by the family.',
+      assignedToId: priya.id,
+      assignedToName: priya.name,
       createdAt: getRelativeDate(-34) + 'T11:00:00Z',
     }),
     // Completed 2 months ago (Vikram - Royal Heirloom - Fully Paid)

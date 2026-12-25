@@ -1,17 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   Clock,
   FileText,
+  IndianRupee,
   MessageCircle,
   Paperclip,
+  Phone,
   RefreshCw,
   Search,
   Send,
   Settings,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { formatPhoneDisplay, type WhatsAppEventKey } from '@totway/shared';
+import { formatINR, formatPhoneDisplay, type WhatsAppEventKey } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
 import {
   Badge,
@@ -22,7 +26,12 @@ import {
   Input,
   Select,
 } from '../../components/ui/Primitives';
-import { formatDateDisplay, formatDateTimeDisplay } from '../../utils/formatters';
+import {
+  compareTimeSlots,
+  formatDateDisplay,
+  formatDateTimeDisplay,
+  getTodayISO,
+} from '../../utils/formatters';
 import {
   canManageWhatsAppConnection,
   canViewBooking,
@@ -100,10 +109,42 @@ export const WhatsAppPage: React.FC = () => {
     () => new Map(state.customers.map((c) => [c.id, c])),
     [state.customers]
   );
+  const hospitalMap = useMemo(
+    () => new Map(state.hospitals.map((h) => [h.id, h])),
+    [state.hospitals]
+  );
   const invoiceByNumberMap = useMemo(
     () => new Map(state.invoices.map((i) => [i.invoiceNumber, i])),
     [state.invoices]
   );
+
+  // Quick 1-Tap Send Shoot Cards: prioritized by Today -> Upcoming -> Pending Balance -> Recent
+  const todayISO = getTodayISO();
+  const quickSendBookings = useMemo(() => {
+    return visibleBookings
+      .filter((b) => b.status !== 'cancelled')
+      .slice()
+      .sort((a, b) => {
+        const rank = (bk: typeof a) =>
+          bk.shootDate === todayISO
+            ? 0
+            : bk.shootDate > todayISO
+              ? 1
+              : bk.balanceDuePaise > 0
+                ? 2
+                : 3;
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        if (a.shootDate !== b.shootDate) {
+          return ra <= 1
+            ? a.shootDate.localeCompare(b.shootDate)
+            : b.shootDate.localeCompare(a.shootDate);
+        }
+        return compareTimeSlots(a.shootTime, b.shootTime);
+      })
+      .slice(0, 6);
+  }, [visibleBookings, todayISO]);
 
   const visibleLogs = useMemo(
     () => state.whatsappLogs.filter((log) => canViewWhatsAppLog(currentUser, log)),
@@ -246,9 +287,151 @@ export const WhatsAppPage: React.FC = () => {
         )}
       </Card>
 
-      {/* Send a Message Card */}
+      {/* 1-Tap Quick Send Cards (Fast Hospital Workflow — No Dropdown Hunting) */}
+      {quickSendBookings.length > 0 && (
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[var(--whatsapp)]" />
+              <h2 className="font-heading text-xl text-[var(--fg)]">
+                Quick 1-Tap Send
+              </h2>
+            </div>
+            <span className="text-xs text-[var(--fg-subtle)]">
+              Tap any button to preview &amp; send
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            {quickSendBookings.map((booking) => {
+              const cust = customerMap.get(booking.customerId);
+              const hosp = hospitalMap.get(booking.hospitalId);
+              const isToday = booking.shootDate === todayISO;
+              const phoneHref = cust?.whatsappNumber
+                ? `tel:${cust.whatsappNumber.replace(/\s+/g, '')}`
+                : undefined;
+
+              return (
+                <Card key={booking.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-sm text-[var(--fg)] truncate">
+                          {cust?.name || 'Customer'}
+                        </span>
+                        {booking.babyName && (
+                          <span className="text-xs text-[var(--primary)]">
+                            · {booking.babyName}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[var(--fg-muted)] mt-0.5 truncate">
+                        <span className="font-medium text-[var(--fg)]">
+                          {isToday ? 'Today' : formatDateDisplay(booking.shootDate)} ·{' '}
+                          {booking.shootTime}
+                        </span>
+                        {' · '}
+                        {hosp?.name || 'Hospital'}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {booking.balanceDuePaise > 0 ? (
+                        <Badge tone="warning" className="tabular-nums text-[10px]">
+                          Due {formatINR(booking.balanceDuePaise)}
+                        </Badge>
+                      ) : (
+                        <Badge tone="success" className="text-[10px]">
+                          Paid
+                        </Badge>
+                      )}
+                      {phoneHref && (
+                        <a
+                          href={phoneHref}
+                          aria-label={`Call ${cust?.name || 'customer'}`}
+                          className="h-8 w-8 rounded-lg bg-[var(--secondary)] text-[var(--primary)] flex items-center justify-center hover:bg-[var(--muted)] transition-colors"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openWhatsAppComposer({
+                          bookingId: booking.id,
+                          customerId: booking.customerId,
+                          eventKey: 'booking_confirmation',
+                        })
+                      }
+                      className="min-h-[36px] px-3 rounded-xl bg-[var(--whatsapp)]/12 text-[var(--whatsapp)] hover:bg-[var(--whatsapp)]/20 border border-[var(--whatsapp)]/25 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      Confirmation
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openWhatsAppComposer({
+                          bookingId: booking.id,
+                          customerId: booking.customerId,
+                          eventKey: 'invoice_delivery',
+                        })
+                      }
+                      className="min-h-[36px] px-3 rounded-xl bg-[var(--secondary)] text-[var(--fg)] hover:bg-[var(--muted)] border border-[var(--border)] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-[var(--primary)]" />
+                      Invoice PDF
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openWhatsAppComposer({
+                          bookingId: booking.id,
+                          customerId: booking.customerId,
+                          eventKey: 'shoot_reminder',
+                        })
+                      }
+                      className="min-h-[36px] px-3 rounded-xl bg-[var(--secondary)] text-[var(--fg)] hover:bg-[var(--muted)] border border-[var(--border)] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Bell className="w-3.5 h-3.5 text-[var(--primary)]" />
+                      Reminder
+                    </button>
+
+                    {booking.balanceDuePaise > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openWhatsAppComposer({
+                            bookingId: booking.id,
+                            customerId: booking.customerId,
+                            eventKey: 'payment_reminder',
+                          })
+                        }
+                        className="min-h-[36px] px-3 rounded-xl bg-[var(--warning-bg)] text-[var(--warning)] hover:opacity-90 border border-[var(--warning)]/25 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <IndianRupee className="w-3.5 h-3.5" />
+                        Balance
+                      </button>
+                    )}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Custom Send a Message Card */}
       <Card className="p-5 sm:p-6 space-y-4">
-        <h2 className="font-heading text-xl text-[var(--fg)]">Send a Message</h2>
+        <h2 className="font-heading text-xl text-[var(--fg)]">
+          Custom Send
+        </h2>
 
         {selectableCustomers.length === 0 ? (
           <p className="text-sm text-[var(--fg-muted)]">

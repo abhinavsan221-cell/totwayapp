@@ -25,7 +25,7 @@ Full system diagrams, database ER schema, role-based access rules, and visual de
 >    - **Phase 5:** **Cloudflare Production Deployment** (`Pages`, `Workers`, `D1`, `R2`) + WhatsApp Bridge setup.
 > 2. **R2 Storage Rule:** Cloudflare R2 stores **images only** (baby profile photos, studio logo, optional package images) behind private Admin authentication. **No PDFs are saved on R2** — invoice snapshots live in D1 and exact PDFs are generated dynamically on-the-fly in Cloudflare Workers for viewing, downloading, and WhatsApp delivery.
 > 3. **Strict Privacy & Google Drive Rule:** Zero public customer routes. Customer **Google Drive photoshoot folder links** are **strictly internal studio-only** — never shown on PDF invoices and never sent to clients via WhatsApp.
-> 4. **Role-Based Access Control (Admin + Staff):** Single login page with an **Admin | Staff** toggle. Admin manages multiple staff accounts in **Settings → Staff** (create, edit, activate/disable, reset password, remove while retaining historical attribution). Staff receive a simplified 3-section workspace (**My Bookings**, **Hospitals**, **WhatsApp**) where they can create bookings (full 3-step wizard including custom price, coupons, advance, existing customers, and Drive link), view/edit only their own bookings (limited to date, time, non-cancelled status, baby name/photo, notes, and Drive link), view the full hospital list with shoot counts & revenue, add hospitals and edit only hospitals they added, and send WhatsApp messages/PDFs for their own bookings (connection status view-only, own send history only). **Staff can never cancel bookings, alter price/package/GST, record later payments, export Excel, or delete anything.**
+> 4. **Role-Based Access Control (Admin + Staff Field App):** Single login page with an **Admin | Staff** toggle. Admin manages multiple staff accounts, monitors per-staff shoot performance & revenue, and assigns/reassigns shoots from the dedicated **Team & Staff** hub (and `Settings → Staff`). Staff receive a dedicated hospital field-app workspace (**Staff Home** with Today's Shoots & 3 quick action tiles, **My Bookings**, **Hospitals**, **WhatsApp**, plus Profile/Sign Out) where they can create bookings (full 3-step wizard), view/edit only their own or Admin-assigned bookings (including 1-tap Call, 1-tap WhatsApp, quick baby photo camera upload, and collecting balance payments at the hospital), view hospital contacts/addresses/shoot counts (**with hospital ₹ revenue hidden**), add/edit their own hospitals, and use 1-tap quick-send WhatsApp cards (connection status view-only, own send history only). **Staff can never cancel bookings, alter price/package/GST, reassign shoots, view hospital revenue, export Excel, or delete anything.**
 > 5. **WhatsApp Hybrid Adapter (Manual Trigger Only):** Starts with the **unofficial Node.js Baileys WhatsApp Web Bridge** (QR pairing in Admin UI, text + PDF attachment) with **Manual Trigger Only** (auto-fills message + PDF, sends only when clicked), and supports 1-click switching in Settings to **Official WhatsApp Cloud API** or **`wa.me` fallback**.
 > 6. **Theme & Branding:** Enhanced modern editorial version of [totwaystudios.com](https://totwaystudios.com/) (`#FAF8F5` ivory linen, `#A87C51` caramel bronze, `#190F0A` deep espresso, `Playfair Display` + `Inter`, plus Warm Dark Mode) featuring the clean **Totway** monogram logo (with `"PHOTOGRAPHY"` removed), SVG calligraphy intro animation, pinned shell layout, native-app zoom lock, Quiet Luxury page transitions, and 6 pre-seeded customizable starter packages.
 
@@ -53,22 +53,23 @@ Upon your approval, we will define and coordinate **5 dedicated specialist subag
 
 | Area | Admin | Staff |
 | :--- | :--- | :--- |
-| Dashboard, Customers page, Packages & Offers, Invoices & Payments, Settings, Excel Export | Full access | Hidden / blocked (`403` in Phase 3 API) |
-| New booking (full 3-step wizard: custom price, coupons, advance, existing customers, Drive link) | Yes | Yes |
-| View bookings (List & Calendar) | All + `Created by` badge + Staff filter | **Own bookings only** (`My Bookings`) |
-| Edit booking (`shootDate`, `shootTime`, `babyName`, `babyPhotoUrl`, `notes`, `driveFolderUrl`) | Any | **Own bookings only** |
-| Booking status changes | All statuses | **Own bookings only; `Cancelled` blocked** |
-| Change package, price, GST, record later payments, cancel booking | Yes | **No (Admin only)** |
+| Admin Dashboard, Customers page, Packages & Offers, Invoices & Payments ledger, Team Hub, Settings, Excel Export | Full access | Hidden / blocked (`403` in Phase 3 API) |
+| Staff Field Home (`Today's Shoots`, 3 quick action tiles, pending balance strip) | Admin Dashboard | Dedicated Staff Home landing tab |
+| New booking (full 3-step wizard: custom price, coupons, advance, existing customers, Drive link) | Yes + Assign to Staff | Yes (assigned to self) |
+| View bookings (List & Calendar) | All + `By`/`Assigned` badge + Team filter | **Own & Admin-assigned bookings only** (`My Bookings`) |
+| Edit booking (`shootDate`, `shootTime`, `babyName`, quick `babyPhotoUrl`, `notes`, `driveFolderUrl`) | Any | **Own & assigned bookings only** |
+| Booking status changes | All statuses | **Own & assigned only; `Cancelled` blocked** |
+| Collect / record balance payment at hospital | Any booking | **Own & assigned non-cancelled bookings** (cannot delete) |
+| Change package, price, GST, assign/reassign staff, cancel booking | Yes | **No (Admin only)** |
 | Delete booking, hospital, customer, payment, or package | Yes | **Never** |
-| View/Download invoice PDF | Any booking | **Own bookings only** |
-| Hospitals: view full list with shoot counts & revenue | Yes | Yes |
-| Hospitals: add new hospital | Yes | Yes |
-| Hospitals: edit hospital | Any + `Created by` badge | **Own hospitals only** |
-| WhatsApp: send message + invoice PDF | Any booking | **Own bookings only** |
+| View/Download invoice PDF | Any booking | **Own & assigned bookings only** |
+| Hospitals: view directory, contacts, addresses & shoot counts | Full list + **₹ revenue** | Full list + shoot counts (**₹ revenue hidden**; expanded view shows own shoots only) |
+| Hospitals: add / edit | Any + `Created by` badge | Add any; edit **own hospitals only** |
+| WhatsApp: 1-tap quick-send cards + invoice PDF | Any booking | **Own & assigned bookings only** |
 | WhatsApp: QR pairing, disconnect, simulate, template editing | Yes | **No (connection status view-only)** |
 | WhatsApp: message history | All + `Created by` badge | **Own sends only** |
-| Staff accounts (create, edit, active/disable, reset password, remove) & activity counts | Yes (`Settings → Staff`) | No |
-| Excel export (5 sheets, Year & Month wise) | Full + `Created By` on Bookings & Hospitals | Hidden / blocked |
+| Team & Staff hub (accounts, per-staff performance, revenue, dispatch board, 1-click "View Their Bookings") | Yes (`Team & Staff` + `Settings`) | No |
+| Excel export (5 sheets, Year & Month wise) | Full + `Created By` & `Assigned To` | Hidden / blocked |
 
 ---
 

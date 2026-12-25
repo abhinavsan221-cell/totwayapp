@@ -44,7 +44,10 @@ import {
   getInitials,
   getTodayISO,
 } from '../../utils/formatters';
-import { STAFF_ALLOWED_BOOKING_STATUSES } from '../../utils/permissions';
+import {
+  getBookingOwnerId,
+  STAFF_ALLOWED_BOOKING_STATUSES,
+} from '../../utils/permissions';
 
 interface CreatedBookingSuccess {
   booking: Booking;
@@ -74,6 +77,7 @@ const SHORT_METHOD_LABELS: Record<PaymentMethod, string> = {
 
 export const BookingFormModal: React.FC = () => {
   const {
+    isAdmin,
     isStaff,
     state,
     bookingModalOpen,
@@ -82,6 +86,7 @@ export const BookingFormModal: React.FC = () => {
     closeBookingModal,
     createBooking,
     updateBooking,
+    assignBooking,
     updateCustomerDriveLink,
     findSlotConflicts,
     openInvoicePreview,
@@ -127,6 +132,7 @@ export const BookingFormModal: React.FC = () => {
   const [shootDate, setShootDate] = useState(getTodayISO());
   const [shootTime, setShootTime] = useState('11:00 AM');
   const [customTimeOverride, setCustomTimeOverride] = useState('');
+  const [assignedToId, setAssignedToId] = useState<string>('admin');
   const [notes, setNotes] = useState('');
 
   // Step 3: Package, Offer & Advance
@@ -169,6 +175,7 @@ export const BookingFormModal: React.FC = () => {
       setEditBabyName(editingBooking.babyName || '');
       setBabyPhotoUrl(editingBooking.babyPhotoUrl);
       setEditDriveUrl(editingBooking.driveFolderUrl || '');
+      setAssignedToId(getBookingOwnerId(editingBooking));
       setNotes(editingBooking.notes || '');
       return;
     }
@@ -212,6 +219,7 @@ export const BookingFormModal: React.FC = () => {
     setShootDate(bookingModalPreset?.shootDate || getTodayISO());
     setShootTime(settings.booking.timeSlots[1] || settings.booking.timeSlots[0] || '11:00 AM');
     setCustomTimeOverride('');
+    setAssignedToId('admin');
     setNotes('');
 
     setPackageId(activePackages[0]?.id || packages[0]?.id || '');
@@ -426,6 +434,7 @@ export const BookingFormModal: React.FC = () => {
             : existingCust?.driveFolderUrl || undefined,
         advancePaymentPaise: advancePaise,
         advancePaymentMethod: advanceMethod,
+        assignedToId: isAdmin ? assignedToId : undefined,
         notes: notes.trim() || undefined,
       });
 
@@ -476,6 +485,9 @@ export const BookingFormModal: React.FC = () => {
       driveFolderUrl: editDriveUrl.trim(),
       notes: notes.trim() || undefined,
     });
+    if (isAdmin && assignedToId !== getBookingOwnerId(editingBooking)) {
+      assignBooking(editingBooking.id, assignedToId);
+    }
     closeBookingModal();
   };
 
@@ -532,7 +544,7 @@ export const BookingFormModal: React.FC = () => {
             </div>
             {isStaff && (
               <div className="text-[11px] text-[var(--fg-subtle)] pt-1 border-t border-[var(--border-subtle)]">
-                Package, pricing, GST, additional payments &amp; cancelling are managed by Admin.
+                Package, pricing, GST &amp; cancelling are managed by Admin.
               </div>
             )}
           </div>
@@ -618,6 +630,23 @@ export const BookingFormModal: React.FC = () => {
               placeholder="e.g. Baby Aarav"
             />
           </Field>
+
+          {isAdmin && state.staff.length > 0 && (
+            <Field label="Assigned Photographer / Staff">
+              <Select
+                value={assignedToId}
+                onChange={(e) => setAssignedToId(e.target.value)}
+              >
+                <option value="admin">Admin (Studio Owner)</option>
+                {state.staff.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.name}
+                    {!member.isActive ? ' (Disabled)' : ''}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
 
           <BabyPhotoUploader
             value={babyPhotoUrl}
@@ -1171,15 +1200,34 @@ export const BookingFormModal: React.FC = () => {
               )}
             </div>
 
-            {/* Date */}
-            <Field label="Shoot Date" required>
-              <Input
-                type="date"
-                value={shootDate}
-                onChange={(e) => setShootDate(e.target.value)}
-                required
-              />
-            </Field>
+            {/* Date & Optional Admin Staff Assignment */}
+            <div className={isAdmin && state.staff.length > 0 ? 'grid grid-cols-1 sm:grid-cols-2 gap-4' : ''}>
+              <Field label="Shoot Date" required>
+                <Input
+                  type="date"
+                  value={shootDate}
+                  onChange={(e) => setShootDate(e.target.value)}
+                  required
+                />
+              </Field>
+
+              {isAdmin && state.staff.length > 0 && (
+                <Field label="Assign to Photographer / Staff">
+                  <Select
+                    value={assignedToId}
+                    onChange={(e) => setAssignedToId(e.target.value)}
+                  >
+                    <option value="admin">Admin (Studio Owner)</option>
+                    {state.staff.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {member.name}
+                        {!member.isActive ? ' (Disabled)' : ''}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+            </div>
 
             {/* Time Slots */}
             <Field label="Time Slot">

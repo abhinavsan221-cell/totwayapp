@@ -78,13 +78,13 @@ Every architectural decision below enforces the exact privacy and role-isolation
 | `GET /api/dashboard/*`, `GET /api/reports/excel` | Full | `403 Forbidden` |
 | `GET/POST/PATCH/DELETE /api/staff/*`, `/api/settings/*` | Full | `403 Forbidden` |
 | `GET /api/customers` (directory), `POST/PATCH/DELETE /api/customers/*` | Full | `403 Forbidden` (wizard uses minimal `GET /api/customers/lookup` + inline booking creation) |
-| `GET /api/bookings` | All + optional `?createdBy=` filter | Scoped to `WHERE created_by_id = session.staff_id` |
-| `POST /api/bookings` | Full (stamps `admin`) | Full wizard (server stamps `session.staff_id`, `session.name`) |
-| `PATCH /api/bookings/:id` | Any booking, any allowed field | Own booking only (`created_by_id === session.staff_id`); whitelist `{shootDate, shootTime, status != 'cancelled', babyName, babyPhotoUrl, notes, driveFolderUrl}` |
+| `GET /api/bookings` | All + optional `?staff=` filter | Scoped to `WHERE COALESCE(assigned_to_id, created_by_id) = session.staff_id` |
+| `POST /api/bookings` | Full (stamps `admin`, optional `assigned_to_id`) | Full wizard (server stamps `created_by_id = assigned_to_id = session.staff_id`) |
+| `PATCH /api/bookings/:id` | Any booking, any allowed field + reassign | Own/assigned booking only; whitelist `{shootDate, shootTime, status != 'cancelled', babyName, babyPhotoUrl, notes, driveFolderUrl}` |
 | `DELETE /api/*` (bookings, hospitals, customers, payments, packages, offers) | Full | `403 Forbidden` (Staff can never delete) |
-| `GET /api/invoices/:id/pdf` | Any invoice | Own bookings only (`booking.created_by_id === session.staff_id`) |
-| `POST/DELETE /api/payments/*` | Full | `403 Forbidden` (advance recorded atomically inside `POST /api/bookings`) |
-| `GET /api/hospitals` | Full list + counts + revenue | Full list + counts + revenue |
+| `GET /api/invoices/:id/pdf` | Any invoice | Own/assigned bookings only |
+| `POST /api/payments` | Any booking | Own/assigned non-cancelled booking only (stamps `collected_by_id = session.staff_id`); `DELETE /api/payments/*` returns `403` |
+| `GET /api/hospitals` | Full list + counts + ₹ revenue | Full list + contacts + shoot counts (**₹ revenue omitted from response**) |
 | `POST /api/hospitals` | Full (stamps `admin`) | Allowed (server stamps `session.staff_id`, `session.name`) |
 | `PATCH /api/hospitals/:id` | Any hospital | Own hospital only (`created_by_id === session.staff_id`) |
 | `GET /api/whatsapp/status` | Full | Read-only status |
@@ -286,6 +286,8 @@ erDiagram
         text notes
         text created_by_id
         text created_by_name
+        text assigned_to_id
+        text assigned_to_name
         text created_at
         text updated_at
     }
@@ -316,6 +318,8 @@ erDiagram
         text payment_type
         text paid_at
         text notes
+        text collected_by_id
+        text collected_by_name
         text created_at
     }
 

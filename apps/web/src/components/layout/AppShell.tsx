@@ -24,6 +24,7 @@ import {
   Settings,
   Sun,
   User,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -53,10 +54,12 @@ const ADMIN_NAV_ITEMS: NavItemConfig[] = [
   { id: 'packages', label: 'Packages', mobileTitle: 'Packages', icon: Package },
   { id: 'invoices', label: 'Invoices', mobileTitle: 'Invoices', icon: FileText },
   { id: 'whatsapp', label: 'WhatsApp', mobileTitle: 'WhatsApp', icon: MessageCircle },
+  { id: 'team', label: 'Team & Staff', mobileTitle: 'Team & Staff', icon: UserCheck },
   { id: 'settings', label: 'Settings', mobileTitle: 'Settings', icon: Settings },
 ];
 
 const STAFF_NAV_ITEMS: NavItemConfig[] = [
+  { id: 'dashboard', label: 'Home', mobileTitle: 'Staff Home', icon: LayoutDashboard },
   { id: 'bookings', label: 'My Bookings', mobileTitle: 'My Bookings', icon: CalendarDays },
   { id: 'hospitals', label: 'Hospitals', mobileTitle: 'Hospitals', icon: Building2 },
   { id: 'whatsapp', label: 'WhatsApp', mobileTitle: 'WhatsApp', icon: MessageCircle },
@@ -73,7 +76,8 @@ const ADMIN_MORE_SHEET_ITEMS: {
   { id: 'hospitals', title: 'Hospitals', subtitle: 'Shoots & dates by hospital', icon: Building2 },
   { id: 'packages', title: 'Packages & Offers', subtitle: 'Rates, discounts & coupons', icon: Package },
   { id: 'whatsapp', title: 'WhatsApp', subtitle: 'Send messages & connect', icon: MessageCircle },
-  { id: 'settings', title: 'Settings', subtitle: 'Studio, GST, staff & slots', icon: Settings },
+  { id: 'team', title: 'Team & Staff', subtitle: 'Staff accounts, stats & assign', icon: UserCheck },
+  { id: 'settings', title: 'Settings', subtitle: 'Studio, GST, invoice & slots', icon: Settings },
 ];
 
 const SIDEBAR_STORAGE_KEY = 'totway_sidebar_collapsed_v1';
@@ -865,11 +869,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           className="md:hidden shrink-0 z-40 bg-[var(--card)] border-t border-[var(--border)] px-1.5 pt-1 pb-safe no-print"
         >
           {isStaff ? (
-            /* Staff 4-Tab Bottom Bar */
-            <div className="grid grid-cols-4 gap-0.5 max-w-lg mx-auto">
+            /* Staff 5-Tab Hospital Field App Bottom Bar */
+            <div className="grid grid-cols-5 gap-0.5 max-w-lg mx-auto">
               {(
                 [
-                  { id: 'bookings' as const, label: 'My Bookings', icon: CalendarDays },
+                  { id: 'dashboard' as const, label: 'Home', icon: LayoutDashboard },
+                  { id: 'bookings' as const, label: 'Bookings', icon: CalendarDays },
                   { id: 'hospitals' as const, label: 'Hospitals', icon: Building2 },
                   { id: 'whatsapp' as const, label: 'WhatsApp', icon: MessageCircle },
                 ]
@@ -957,8 +962,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </nav>
       </div>
 
-      {/* Mobile Floating "+ New Booking" Button */}
-      {!moreSheetOpen && !searchOpen && (
+      {/* Mobile Floating "+ New Booking" Button (hidden on Staff Home where hero CTA sits at top) */}
+      {!moreSheetOpen && !searchOpen && !(isStaff && currentPrimaryNav === 'dashboard') && (
         <button
           type="button"
           onClick={() => openNewBookingModal()}

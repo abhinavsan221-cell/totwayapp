@@ -20,12 +20,14 @@ import {
 } from '@totway/shared';
 import {
   allowedBookingPatch,
+  canAssignBooking,
   canDelete,
   canEditBooking,
   canEditHospital,
-  canRecordLaterPayment,
+  canRecordPaymentFor,
   canSetStatus,
   getActorIdentity,
+  getBookingOwnerId,
 } from '../utils/permissions';
 
 export interface CreateBookingPayload {
@@ -56,6 +58,8 @@ export interface CreateBookingPayload {
   advancePaymentPaise: number;
   advancePaymentMethod: PaymentMethod;
   advanceReferenceNo?: string;
+  /** Optional Admin-only staff assignment at booking creation ('admin' or a staff member id). */
+  assignedToId?: string;
   notes?: string;
 }
 
@@ -79,6 +83,14 @@ export interface MonthlyChartPoint {
 
 export interface StaffActivitySummary {
   bookingsCount: number;
+  createdCount: number;
+  assignedCount: number;
+  todayCount: number;
+  upcomingCount: number;
+  completedCount: number;
+  revenuePaise: number;
+  collectedPaise: number;
+  pendingPaise: number;
   hospitalsCount: number;
   whatsappSentCount: number;
 }
@@ -149,11 +161,17 @@ export function migrateCachedStudioState(raw: DemoStoreState): DemoStoreState {
       ...pkg,
       description: replaceBrand(pkg.description) || pkg.description,
     })),
-    bookings: (raw.bookings ?? []).map((b) => ({
-      ...b,
-      createdById: b.createdById || 'admin',
-      createdByName: b.createdByName || 'Admin',
-    })),
+    bookings: (raw.bookings ?? []).map((b) => {
+      const cId = b.createdById || 'admin';
+      const cName = b.createdByName || 'Admin';
+      return {
+        ...b,
+        createdById: cId,
+        createdByName: cName,
+        assignedToId: b.assignedToId || cId,
+        assignedToName: b.assignedToName || cName,
+      };
+    }),
     invoices: (raw.invoices ?? []).map((inv) => ({
       ...inv,
       snapshot: {
@@ -461,6 +479,22 @@ export function applyCreateBooking(
   const bookingId = idFactory('bk');
   const invoiceId = idFactory('inv');
 
+  // Resolve assignee: Admin can assign to any staff member or Admin; Staff always assigns to self
+  let resolvedAssignedId = actor.id;
+  let resolvedAssignedName = actor.name;
+  if (actor.role === 'admin' && payload.assignedToId) {
+    if (payload.assignedToId === 'admin') {
+      resolvedAssignedId = 'admin';
+      resolvedAssignedName = 'Admin';
+    } else {
+      const assignedStaff = state.staff.find((s) => s.id === payload.assignedToId);
+      if (assignedStaff) {
+        resolvedAssignedId = assignedStaff.id;
+        resolvedAssignedName = assignedStaff.name;
+      }
+    }
+  }
+
   const booking: Booking = {
     id: bookingId,
     bookingCode,
@@ -494,6 +528,8 @@ export function applyCreateBooking(
     notes: payload.notes?.trim() || undefined,
     createdById: actor.id,
     createdByName: actor.name,
+    assignedToId: resolvedAssignedId,
+    assignedToName: resolvedAssignedName,
     createdAt: now,
     updatedAt: now,
   };
@@ -573,6 +609,8 @@ export function applyCreateBooking(
             referenceNo: payload.advanceReferenceNo?.trim() || undefined,
             paymentType: safeAdvancePaise >= booking.finalAmountPaise ? 'final' : 'advance',
             paidAt: now,
+            collectedById: actor.id,
+            collectedByName: actor.name,
             createdAt: now,
           },
         ]
@@ -693,9 +731,45 @@ export function applyUpdateBookingStatus(
   };
 }
 
+export function applyAssignBooking(
+  state: DemoStoreState,
+  bookingId: string,
+  assigneeId: string,
+  now: string = new Date().toISOString(),
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; assignedName: string | null } {
+  if (actorUser && !canAssignBooking(actorUser)) {
+    return { state, assignedName: null };
+  }
+  const existing = state.bookings.find((b) => b.id === bookingId);
+  if (!existing) return { state, assignedName: null };
+
+  let nextId = 'admin';
+  let nextName = 'Admin';
+  if (assigneeId !== 'admin') {
+    const member = state.staff.find((s) => s.id === assigneeId);
+    if (!member) return { state, assignedName: null };
+    nextId = member.id;
+    nextName = member.name;
+  }
+
+  return {
+    assignedName: nextName,
+    state: {
+      ...state,
+      bookings: state.bookings.map((b) =>
+        b.id === bookingId
+          ? { ...b, assignedToId: nextId, assignedToName: nextName, updatedAt: now }
+          : b
+      ),
+    },
+  };
+}
+
 /**
  * Pure payment recording:
- * - Strictly Admin-only for later payments (staff cannot record installments/final payments)
+ * - Admin can record payments on any booking
+ * - Staff can collect balance payments on their own/assigned non-cancelled bookings
  * - Rejects cancelled bookings and non-positive/non-finite amounts
  */
 export function applyRecordPayment(
@@ -713,10 +787,6 @@ export function applyRecordPayment(
   idFactory: (prefix: string) => string = makeStudioId,
   actorUser?: SessionUser | null
 ): { state: DemoStoreState; payment: Payment | null } {
-  if (actorUser && !canRecordLaterPayment(actorUser)) {
-    return { state, payment: null };
-  }
-
   const booking = state.bookings.find((b) => b.id === input.bookingId);
   const invoice = state.invoices.find((i) => i.bookingId === input.bookingId);
   const safeAmount = Number.isFinite(input.amountPaise) ? Math.round(input.amountPaise) : 0;
@@ -724,6 +794,12 @@ export function applyRecordPayment(
   if (!booking || !invoice || booking.status === 'cancelled' || safeAmount <= 0) {
     return { state, payment: null };
   }
+
+  if (actorUser && !canRecordPaymentFor(actorUser, booking)) {
+    return { state, payment: null };
+  }
+
+  const actor = getActorIdentity(actorUser);
 
   const payment: Payment = {
     id: idFactory('pay'),
@@ -736,6 +812,8 @@ export function applyRecordPayment(
     paymentType: input.paymentType,
     paidAt: input.paidAt || now,
     notes: input.notes?.trim() || undefined,
+    collectedById: actor.id,
+    collectedByName: actor.name,
     createdAt: now,
   };
 
@@ -1006,12 +1084,33 @@ export function applyDeleteStaff(
 
 export function computeStaffActivity(
   state: DemoStoreState,
-  staffId: string
+  staffId: string,
+  todayISO: string = new Date().toISOString().slice(0, 10)
 ): StaffActivitySummary {
-  const bookingsCount = state.bookings.filter((b) => b.createdById === staffId).length;
+  const createdCount = state.bookings.filter((b) => b.createdById === staffId).length;
+  const ownedBookings = state.bookings.filter((b) => getBookingOwnerId(b) === staffId);
+  const activeOwned = ownedBookings.filter((b) => b.status !== 'cancelled');
+  const todayCount = activeOwned.filter((b) => b.shootDate === todayISO).length;
+  const upcomingCount = activeOwned.filter((b) => b.shootDate > todayISO).length;
+  const completedCount = activeOwned.filter((b) => b.status === 'completed').length;
+  const revenuePaise = activeOwned.reduce((sum, b) => sum + b.finalAmountPaise, 0);
+  const collectedPaise = activeOwned.reduce((sum, b) => sum + b.amountPaidPaise, 0);
+  const pendingPaise = activeOwned.reduce((sum, b) => sum + b.balanceDuePaise, 0);
   const hospitalsCount = state.hospitals.filter((h) => h.createdById === staffId).length;
   const whatsappSentCount = state.whatsappLogs.filter((l) => l.createdById === staffId).length;
-  return { bookingsCount, hospitalsCount, whatsappSentCount };
+  return {
+    bookingsCount: ownedBookings.length,
+    createdCount,
+    assignedCount: activeOwned.length,
+    todayCount,
+    upcomingCount,
+    completedCount,
+    revenuePaise,
+    collectedPaise,
+    pendingPaise,
+    hospitalsCount,
+    whatsappSentCount,
+  };
 }
 
 /**

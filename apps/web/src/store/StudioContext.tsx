@@ -30,11 +30,12 @@ import {
 import { formatDateDisplay } from '../utils/formatters';
 import {
   canAccessSection,
+  canAssignBooking,
   canDelete,
   canEditBooking,
   canManageStaff,
   canManageWhatsAppConnection,
-  canRecordLaterPayment,
+  canRecordPaymentFor,
   canSendWhatsAppFor,
   canSetStatus,
   canViewBooking,
@@ -43,6 +44,7 @@ import {
   type AppNavSection,
 } from '../utils/permissions';
 import {
+  applyAssignBooking,
   applyCreateBooking,
   applyDeleteHospital,
   applyDeletePackage,
@@ -93,13 +95,22 @@ export interface StudioContextValue {
   dismissToast: (id: string) => void;
   notify: (title: string, description?: string, tone?: ToastItem['tone']) => void;
 
-  // Global Modals
+  // Global Modals & Cross-Page Filters
   bookingModalOpen: boolean;
   editingBookingId: string | null;
   openNewBookingModal: (preset?: { customerId?: string; hospitalId?: string; shootDate?: string }) => void;
   openEditBookingModal: (bookingId: string) => void;
   closeBookingModal: () => void;
   bookingModalPreset: { customerId?: string; hospitalId?: string; shootDate?: string } | null;
+
+  /** Trigger counter so Staff Home "+ Add Hospital" opens Add Hospital modal directly */
+  hospitalAddRequestSeq: number;
+  openAddHospitalFlow: () => void;
+
+  /** Pre-selected staff filter on Admin Bookings (e.g. from Team Hub "View Their Bookings") */
+  bookingsStaffFilter: string;
+  setBookingsStaffFilter: (staffId: string) => void;
+  viewStaffBookings: (staffId: string) => void;
 
   previewInvoiceId: string | null;
   openInvoicePreview: (invoiceId: string) => void;
@@ -163,6 +174,7 @@ export interface StudioContextValue {
   createBooking: (payload: CreateBookingPayload) => { booking: Booking; invoice: Invoice };
   updateBooking: (bookingId: string, patch: Partial<Booking>) => void;
   updateBookingStatus: (bookingId: string, status: BookingStatus) => void;
+  assignBooking: (bookingId: string, assigneeId: string) => void;
   findSlotConflicts: (shootDate: string, shootTime: string, excludeBookingId?: string) => Booking[];
 
   recordPayment: (input: {
@@ -250,6 +262,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     hospitalId?: string;
     shootDate?: string;
   } | null>(null);
+  const [hospitalAddRequestSeq, setHospitalAddRequestSeq] = useState(0);
+  const [bookingsStaffFilter, setBookingsStaffFilter] = useState<string>('all');
 
   const [previewInvoiceId, setPreviewInvoiceId] = useState<string | null>(null);
   const [waComposerContext, setWaComposerContext] = useState<{
@@ -434,6 +448,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setEditingBookingId(null);
     setBookingModalPreset(null);
   }, []);
+
+  const openAddHospitalFlow = useCallback(() => {
+    setActiveNav('hospitals');
+    setHospitalAddRequestSeq((seq) => seq + 1);
+  }, [setActiveNav]);
+
+  const viewStaffBookings = useCallback(
+    (staffId: string) => {
+      setBookingsStaffFilter(staffId);
+      setActiveNav('bookings');
+    },
+    [setActiveNav]
+  );
 
   const openInvoicePreview = useCallback(
     (invoiceId: string) => {
@@ -777,6 +804,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, notify, state.bookings]
   );
 
+  const assignBooking = useCallback(
+    (bookingId: string, assigneeId: string) => {
+      if (!canAssignBooking(currentUser)) {
+        notify('Admin only', 'Only Admin can assign bookings to staff.', 'warning');
+        return;
+      }
+      const now = new Date().toISOString();
+      const res = applyAssignBooking(state, bookingId, assigneeId, now, currentUser);
+      if (!res.assignedName) return;
+      setState(res.state);
+      notify('Booking assigned', `Assigned to ${res.assignedName}.`, 'info');
+    },
+    [currentUser, notify, state]
+  );
+
   const recordPayment = useCallback(
     (input: {
       bookingId: string;
@@ -787,12 +829,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       paidAt?: string;
       notes?: string;
     }): Payment | null => {
-      if (!canRecordLaterPayment(currentUser)) {
-        notify('Admin only', 'Only Admin can record additional payments.', 'warning');
+      const booking = state.bookings.find((b) => b.id === input.bookingId);
+      if (!canRecordPaymentFor(currentUser, booking)) {
+        notify('Access restricted', 'You can only collect payments on your own bookings.', 'warning');
         return null;
       }
       const now = new Date().toISOString();
-      const booking = state.bookings.find((b) => b.id === input.bookingId);
       const { state: nextState, payment } = applyRecordPayment(
         state,
         input,
@@ -804,7 +846,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       setState(nextState);
       notify(
-        'Payment recorded',
+        'Payment collected',
         `${formatINR(payment.amountPaise)} logged against ${booking.bookingCode}.`
       );
       return payment;
@@ -1040,6 +1082,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       openEditBookingModal,
       closeBookingModal,
       bookingModalPreset,
+      hospitalAddRequestSeq,
+      openAddHospitalFlow,
+      bookingsStaffFilter,
+      setBookingsStaffFilter,
+      viewStaffBookings,
       previewInvoiceId,
       openInvoicePreview,
       closeInvoicePreview,
@@ -1065,6 +1112,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createBooking,
       updateBooking,
       updateBookingStatus,
+      assignBooking,
       findSlotConflicts,
       recordPayment,
       deletePayment,
@@ -1096,6 +1144,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       openEditBookingModal,
       closeBookingModal,
       bookingModalPreset,
+      hospitalAddRequestSeq,
+      openAddHospitalFlow,
+      bookingsStaffFilter,
+      setBookingsStaffFilter,
+      viewStaffBookings,
       previewInvoiceId,
       openInvoicePreview,
       closeInvoicePreview,
@@ -1121,6 +1174,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       createBooking,
       updateBooking,
       updateBookingStatus,
+      assignBooking,
       findSlotConflicts,
       recordPayment,
       deletePayment,

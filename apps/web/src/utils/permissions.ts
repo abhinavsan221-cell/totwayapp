@@ -18,6 +18,7 @@ export type AppNavSection =
   | 'payments'
   | 'whatsapp'
   | 'galleries'
+  | 'team'
   | 'settings';
 
 export interface ActorIdentity {
@@ -27,6 +28,7 @@ export interface ActorIdentity {
 }
 
 export const STAFF_ALLOWED_SECTIONS: readonly AppNavSection[] = [
+  'dashboard',
   'bookings',
   'hospitals',
   'whatsapp',
@@ -61,6 +63,21 @@ export function getActorIdentity(user: SessionUser | null | undefined): ActorIde
   };
 }
 
+/**
+ * Effective handler/owner of a booking: assigned staff if set, else original creator.
+ */
+export function getBookingOwnerId(
+  booking: Pick<Booking, 'createdById' | 'assignedToId'>
+): string {
+  return booking.assignedToId || booking.createdById || 'admin';
+}
+
+export function getBookingOwnerName(
+  booking: Pick<Booking, 'createdByName' | 'assignedToName'>
+): string {
+  return booking.assignedToName || booking.createdByName || 'Admin';
+}
+
 export function isAdminUser(user: SessionUser | null | undefined): boolean {
   return user?.role === 'admin';
 }
@@ -78,24 +95,28 @@ export function canAccessSection(
   return STAFF_ALLOWED_SECTIONS.includes(section);
 }
 
-export function getDefaultSectionForUser(user: SessionUser | null | undefined): AppNavSection {
-  return user?.role === 'staff' ? 'bookings' : 'dashboard';
+export function getDefaultSectionForUser(_user: SessionUser | null | undefined): AppNavSection {
+  return 'dashboard';
 }
 
 export function canViewBooking(
   user: SessionUser | null | undefined,
-  booking: Pick<Booking, 'createdById'>
+  booking: Pick<Booking, 'createdById' | 'assignedToId'>
 ): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  return booking.createdById === (user.staffId || user.id);
+  return getBookingOwnerId(booking) === (user.staffId || user.id);
 }
 
 export function canEditBooking(
   user: SessionUser | null | undefined,
-  booking: Pick<Booking, 'createdById'>
+  booking: Pick<Booking, 'createdById' | 'assignedToId'>
 ): boolean {
   return canViewBooking(user, booking);
+}
+
+export function canAssignBooking(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin';
 }
 
 export function canSetStatus(
@@ -109,7 +130,7 @@ export function canSetStatus(
 
 /**
  * Strips any fields a staff member is not allowed to alter (package, price, GST,
- * payments, createdBy, or Cancelled status). Returns null if nothing valid remains.
+ * payments, createdBy, assignedTo, or Cancelled status).
  */
 export function allowedBookingPatch(
   user: SessionUser | null | undefined,
@@ -138,8 +159,29 @@ export function canEditHospital(
   return hospital.createdById === (user.staffId || user.id);
 }
 
+/**
+ * Hospital-level revenue figures are strictly Admin-only (hidden from Staff).
+ */
+export function canViewHospitalRevenue(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin';
+}
+
 export function canDelete(user: SessionUser | null | undefined): boolean {
   return user?.role === 'admin';
+}
+
+/**
+ * Admin can record payments on any booking; Staff can collect/record balance payments
+ * at the hospital strictly for their own/assigned non-cancelled bookings (never delete).
+ */
+export function canRecordPaymentFor(
+  user: SessionUser | null | undefined,
+  booking: Pick<Booking, 'createdById' | 'assignedToId'> | null | undefined
+): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (!booking) return false;
+  return canViewBooking(user, booking);
 }
 
 export function canRecordLaterPayment(user: SessionUser | null | undefined): boolean {
@@ -148,12 +190,12 @@ export function canRecordLaterPayment(user: SessionUser | null | undefined): boo
 
 export function canSendWhatsAppFor(
   user: SessionUser | null | undefined,
-  booking: Pick<Booking, 'createdById'> | null | undefined
+  booking: Pick<Booking, 'createdById' | 'assignedToId'> | null | undefined
 ): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
   if (!booking) return false;
-  return booking.createdById === (user.staffId || user.id);
+  return canViewBooking(user, booking);
 }
 
 export function canViewWhatsAppLog(

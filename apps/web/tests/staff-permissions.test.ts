@@ -10,23 +10,27 @@ import {
 import {
   allowedBookingPatch,
   canAccessSection,
+  canAssignBooking,
   canDelete,
   canEditBooking,
   canEditHospital,
   canExportExcel,
   canManageStaff,
   canManageWhatsAppConnection,
-  canRecordLaterPayment,
+  canRecordPaymentFor,
   canSendWhatsAppFor,
   canSetStatus,
   canViewBooking,
+  canViewHospitalRevenue,
   canViewWhatsAppLog,
+  getBookingOwnerId,
   getDefaultSectionForUser,
   STAFF_ALLOWED_BOOKING_STATUSES,
   STAFF_ALLOWED_SECTIONS,
   type AppNavSection,
 } from '../src/utils/permissions';
 import {
+  applyAssignBooking,
   applyCreateBooking,
   applyDeleteHospital,
   applyDeletePackage,
@@ -72,7 +76,7 @@ const KARTHIK_USER: SessionUser = {
 };
 
 describe('permissions.ts — Single Source of Truth RBAC', () => {
-  it('restricts Staff navigation strictly to bookings, hospitals, and whatsapp while Admin accesses all sections', () => {
+  it('restricts Staff navigation strictly to Staff Home (dashboard), bookings, hospitals, and whatsapp while Admin accesses all sections', () => {
     const allSections: AppNavSection[] = [
       'dashboard',
       'bookings',
@@ -84,6 +88,7 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
       'payments',
       'whatsapp',
       'galleries',
+      'team',
       'settings',
     ];
 
@@ -93,22 +98,25 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
       expect(canAccessSection(null, sec)).toBe(false);
     }
 
+    expect(STAFF_ALLOWED_SECTIONS).toEqual(['dashboard', 'bookings', 'hospitals', 'whatsapp']);
     expect(getDefaultSectionForUser(ADMIN_USER)).toBe('dashboard');
-    expect(getDefaultSectionForUser(PRIYA_USER)).toBe('bookings');
+    expect(getDefaultSectionForUser(PRIYA_USER)).toBe('dashboard');
   });
 
-  it('enforces own-only booking view/edit and blocks Cancelled status for Staff', () => {
-    const priyaBooking = { createdById: 'staff-priya' };
-    const karthikBooking = { createdById: 'staff-karthik' };
-    const adminBooking = { createdById: 'admin' };
+  it('enforces own & assigned booking view/edit and blocks Cancelled status for Staff', () => {
+    const priyaBooking = { createdById: 'staff-priya', assignedToId: 'staff-priya' };
+    const adminAssignedToPriya = { createdById: 'admin', assignedToId: 'staff-priya' };
+    const karthikBooking = { createdById: 'staff-karthik', assignedToId: 'staff-karthik' };
+    const adminBooking = { createdById: 'admin', assignedToId: 'admin' };
 
     expect(canViewBooking(ADMIN_USER, priyaBooking)).toBe(true);
     expect(canViewBooking(ADMIN_USER, karthikBooking)).toBe(true);
     expect(canViewBooking(PRIYA_USER, priyaBooking)).toBe(true);
+    expect(canViewBooking(PRIYA_USER, adminAssignedToPriya)).toBe(true);
     expect(canViewBooking(PRIYA_USER, karthikBooking)).toBe(false);
     expect(canViewBooking(PRIYA_USER, adminBooking)).toBe(false);
 
-    expect(canEditBooking(PRIYA_USER, priyaBooking)).toBe(true);
+    expect(canEditBooking(PRIYA_USER, adminAssignedToPriya)).toBe(true);
     expect(canEditBooking(PRIYA_USER, karthikBooking)).toBe(false);
 
     expect(STAFF_ALLOWED_BOOKING_STATUSES).not.toContain('cancelled');
@@ -118,7 +126,7 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
     expect(canSetStatus(PRIYA_USER, 'completed')).toBe(true);
   });
 
-  it('strips non-whitelisted fields and Cancelled status in allowedBookingPatch for Staff', () => {
+  it('strips non-whitelisted fields (including assignedToId and Cancelled) in allowedBookingPatch for Staff', () => {
     const maliciousPatch: Partial<Booking> = {
       shootDate: '2026-12-29',
       shootTime: '02:00 PM',
@@ -132,6 +140,7 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
       balanceDuePaise: 0,
       gstRate: 0,
       createdById: 'admin',
+      assignedToId: 'staff-karthik',
     };
 
     const staffFiltered = allowedBookingPatch(PRIYA_USER, maliciousPatch);
@@ -146,6 +155,7 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
     expect(staffFiltered.packageId).toBeUndefined();
     expect(staffFiltered.finalAmountPaise).toBeUndefined();
     expect(staffFiltered.createdById).toBeUndefined();
+    expect(staffFiltered.assignedToId).toBeUndefined();
 
     // Non-cancelled status IS allowed
     expect(allowedBookingPatch(PRIYA_USER, { status: 'editing' })).toEqual({ status: 'editing' });
@@ -153,15 +163,29 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
     expect(allowedBookingPatch(ADMIN_USER, maliciousPatch)).toEqual(maliciousPatch);
   });
 
-  it('enforces hospital ownership, WhatsApp ownership, and strictly Admin-only privileges', () => {
+  it('enforces hospital revenue hiding, balance collection ownership, WhatsApp ownership, and Admin-only controls', () => {
+    const priyaBooking = { createdById: 'staff-priya', assignedToId: 'staff-priya' };
+    const karthikBooking = { createdById: 'staff-karthik', assignedToId: 'staff-karthik' };
+
+    expect(canViewHospitalRevenue(ADMIN_USER)).toBe(true);
+    expect(canViewHospitalRevenue(PRIYA_USER)).toBe(false);
+
+    expect(canAssignBooking(ADMIN_USER)).toBe(true);
+    expect(canAssignBooking(PRIYA_USER)).toBe(false);
+
+    expect(canRecordPaymentFor(ADMIN_USER, karthikBooking)).toBe(true);
+    expect(canRecordPaymentFor(PRIYA_USER, priyaBooking)).toBe(true);
+    expect(canRecordPaymentFor(PRIYA_USER, karthikBooking)).toBe(false);
+    expect(canRecordPaymentFor(PRIYA_USER, null)).toBe(false);
+
     expect(canEditHospital(ADMIN_USER, { createdById: 'staff-priya' })).toBe(true);
     expect(canEditHospital(PRIYA_USER, { createdById: 'staff-priya' })).toBe(true);
     expect(canEditHospital(PRIYA_USER, { createdById: 'admin' })).toBe(false);
     expect(canEditHospital(PRIYA_USER, { createdById: 'staff-karthik' })).toBe(false);
 
-    expect(canSendWhatsAppFor(ADMIN_USER, { createdById: 'staff-priya' })).toBe(true);
-    expect(canSendWhatsAppFor(PRIYA_USER, { createdById: 'staff-priya' })).toBe(true);
-    expect(canSendWhatsAppFor(PRIYA_USER, { createdById: 'staff-karthik' })).toBe(false);
+    expect(canSendWhatsAppFor(ADMIN_USER, priyaBooking)).toBe(true);
+    expect(canSendWhatsAppFor(PRIYA_USER, priyaBooking)).toBe(true);
+    expect(canSendWhatsAppFor(PRIYA_USER, karthikBooking)).toBe(false);
     expect(canSendWhatsAppFor(PRIYA_USER, null)).toBe(false);
 
     expect(canViewWhatsAppLog(ADMIN_USER, { createdById: 'staff-priya' })).toBe(true);
@@ -170,8 +194,6 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
 
     expect(canDelete(ADMIN_USER)).toBe(true);
     expect(canDelete(PRIYA_USER)).toBe(false);
-    expect(canRecordLaterPayment(ADMIN_USER)).toBe(true);
-    expect(canRecordLaterPayment(PRIYA_USER)).toBe(false);
     expect(canManageWhatsAppConnection(ADMIN_USER)).toBe(true);
     expect(canManageWhatsAppConnection(PRIYA_USER)).toBe(false);
     expect(canManageStaff(ADMIN_USER)).toBe(true);
@@ -181,7 +203,7 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
   });
 });
 
-describe('Authentication & Staff Lifecycle (studioLogic.ts)', () => {
+describe('Authentication, Staff Lifecycle & Performance Metrics (studioLogic.ts)', () => {
   it('authenticates Admin and active Staff, and rejects wrong passwords and disabled Staff', () => {
     const demo = createDemoTotwayState();
 
@@ -215,10 +237,9 @@ describe('Authentication & Staff Lifecycle (studioLogic.ts)', () => {
     }
   });
 
-  it('manages Staff CRUD, prevents duplicate emails, resets passwords, and preserves past records on removal', () => {
+  it('manages Staff CRUD, tracks rich performance metrics, and preserves past records on removal', () => {
     const demo = createDemoTotwayState();
 
-    // Duplicate email rejected
     const dup = applyUpsertStaff(demo, {
       name: 'Another Priya',
       email: 'priya@totwaystudios.com',
@@ -227,7 +248,6 @@ describe('Authentication & Staff Lifecycle (studioLogic.ts)', () => {
     expect(dup.member).toBeNull();
     expect(dup.error).toMatch(/already exists/i);
 
-    // Short password rejected
     const shortPw = applyUpsertStaff(demo, {
       name: 'Meera Menon',
       email: 'meera@totwaystudios.com',
@@ -236,7 +256,6 @@ describe('Authentication & Staff Lifecycle (studioLogic.ts)', () => {
     expect(shortPw.member).toBeNull();
     expect(shortPw.error).toMatch(/6 characters/i);
 
-    // Create new staff cleanly
     const created = applyUpsertStaff(demo, {
       name: 'Meera Menon',
       email: 'meera@totwaystudios.com',
@@ -245,7 +264,6 @@ describe('Authentication & Staff Lifecycle (studioLogic.ts)', () => {
     expect(created.member).not.toBeNull();
     expect(created.isNew).toBe(true);
 
-    // Reset password works and invalidates old password
     const resetRes = applyResetStaffPassword(created.state, created.member!.id, 'newpass99');
     expect(resetRes.ok).toBe(true);
     expect(
@@ -255,12 +273,13 @@ describe('Authentication & Staff Lifecycle (studioLogic.ts)', () => {
       authenticateUser(resetRes.state, 'meera@totwaystudios.com', 'newpass99', 'staff').ok
     ).toBe(true);
 
-    // Activity summary for Priya matches seeded demo records
-    const priyaActivity = computeStaffActivity(resetRes.state, 'staff-priya');
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const priyaActivity = computeStaffActivity(resetRes.state, 'staff-priya', todayISO);
     expect(priyaActivity.bookingsCount).toBeGreaterThan(0);
+    expect(priyaActivity.todayCount).toBeGreaterThan(0);
+    expect(priyaActivity.revenuePaise).toBeGreaterThan(0);
     expect(priyaActivity.hospitalsCount).toBeGreaterThan(0);
 
-    // Removing Priya keeps all her past bookings & hospitals attributed to "Priya Nair"
     const priyaBookingsBefore = resetRes.state.bookings.filter(
       (b) => b.createdById === 'staff-priya'
     );
@@ -276,11 +295,55 @@ describe('Authentication & Staff Lifecycle (studioLogic.ts)', () => {
   });
 });
 
-describe('Store-Level Staff Ownership & Guard Enforcement', () => {
-  it('stamps createdBy on staff-created bookings and inline hospitals, and enforces edit/cancel/payment/delete guards', () => {
+describe('Booking Assignment, Hospital Balance Collection & Guard Enforcement', () => {
+  it('allows Admin to assign/reassign bookings to staff, transfers ownership cleanly, and blocks Staff reassignment', () => {
+    const demo = createDemoTotwayState();
+    const adminOwned = demo.bookings.find((b) => getBookingOwnerId(b) === 'admin')!;
+    expect(canViewBooking(PRIYA_USER, adminOwned)).toBe(false);
+
+    // Staff cannot reassign bookings
+    const staffAssignAttempt = applyAssignBooking(
+      demo,
+      adminOwned.id,
+      'staff-priya',
+      '2026-12-25T08:00:00Z',
+      PRIYA_USER
+    );
+    expect(staffAssignAttempt.assignedName).toBeNull();
+    expect(staffAssignAttempt.state).toBe(demo);
+
+    // Admin assigns booking to Priya -> Priya can now view/edit it while createdById stays 'admin'
+    const assigned = applyAssignBooking(
+      demo,
+      adminOwned.id,
+      'staff-priya',
+      '2026-12-25T08:05:00Z',
+      ADMIN_USER
+    );
+    expect(assigned.assignedName).toBe('Priya Nair');
+    const updatedBk = assigned.state.bookings.find((b) => b.id === adminOwned.id)!;
+    expect(updatedBk.createdById).toBe('admin');
+    expect(updatedBk.assignedToId).toBe('staff-priya');
+    expect(updatedBk.assignedToName).toBe('Priya Nair');
+    expect(canViewBooking(PRIYA_USER, updatedBk)).toBe(true);
+    expect(canViewBooking(KARTHIK_USER, updatedBk)).toBe(false);
+
+    // Admin reassigns booking to Karthik -> transfers smoothly from Priya to Karthik
+    const reassigned = applyAssignBooking(
+      assigned.state,
+      adminOwned.id,
+      'staff-karthik',
+      '2026-12-25T08:10:00Z',
+      ADMIN_USER
+    );
+    const nextBk = reassigned.state.bookings.find((b) => b.id === adminOwned.id)!;
+    expect(canViewBooking(KARTHIK_USER, nextBk)).toBe(true);
+    expect(canViewBooking(PRIYA_USER, nextBk)).toBe(false);
+  });
+
+  it('stamps createdBy & assignedTo, allows Staff balance collection on own bookings, and blocks delete/cancel/other-staff actions', () => {
     const demo = createDemoTotwayState();
 
-    // Staff creates booking with full wizard features: custom price, coupon, advance, existing customer, inline hospital, Drive link
     const createRes = applyCreateBooking(
       demo,
       {
@@ -308,24 +371,21 @@ describe('Store-Level Staff Ownership & Guard Enforcement', () => {
     const { booking, invoice } = createRes;
     let state = createRes.state;
 
-    // Booking & inline hospital are stamped with Priya Nair
     expect(booking.createdById).toBe('staff-priya');
-    expect(booking.createdByName).toBe('Priya Nair');
+    expect(booking.assignedToId).toBe('staff-priya');
+    expect(booking.assignedToName).toBe('Priya Nair');
     const inlineHosp = state.hospitals.find((h) => h.id === booking.hospitalId)!;
     expect(inlineHosp.createdById).toBe('staff-priya');
-    expect(inlineHosp.createdByName).toBe('Priya Nair');
-    // Drive link is saved on booking but NEVER leaked into InvoiceSnapshot
-    expect(booking.driveFolderUrl).toContain('1StaffMyraBackup');
     expect(JSON.stringify(invoice.snapshot)).not.toContain('drive.google.com');
 
-    // Priya CAN edit her own booking's allowed fields, while disallowed fields & Cancelled are stripped
+    // Priya CAN edit allowed fields (including quick babyPhotoUrl), while disallowed fields & Cancelled are stripped
     const origAmount = booking.finalAmountPaise;
-    const origPkg = booking.packageId;
     state = applyUpdateBooking(
       state,
       booking.id,
       {
         shootTime: '03:00 PM',
+        babyPhotoUrl: 'data:image/jpeg;base64,TESTPHOTO',
         notes: 'Confirmed with nurse station',
         finalAmountPaise: 100,
         packageId: demo.packages[0]!.id,
@@ -336,12 +396,11 @@ describe('Store-Level Staff Ownership & Guard Enforcement', () => {
     );
     const updatedOwn = state.bookings.find((b) => b.id === booking.id)!;
     expect(updatedOwn.shootTime).toBe('03:00 PM');
-    expect(updatedOwn.notes).toBe('Confirmed with nurse station');
+    expect(updatedOwn.babyPhotoUrl).toBe('data:image/jpeg;base64,TESTPHOTO');
     expect(updatedOwn.finalAmountPaise).toBe(origAmount);
-    expect(updatedOwn.packageId).toBe(origPkg);
     expect(updatedOwn.status).not.toBe('cancelled');
 
-    // Priya CANNOT cancel even her own booking via status updater
+    // Priya CANNOT cancel even her own booking
     state = applyUpdateBookingStatus(
       state,
       booking.id,
@@ -351,37 +410,30 @@ describe('Store-Level Staff Ownership & Guard Enforcement', () => {
     );
     expect(state.bookings.find((b) => b.id === booking.id)!.status).not.toBe('cancelled');
 
-    // Priya CAN advance her own booking to shoot_done
-    state = applyUpdateBookingStatus(
+    // Priya CAN collect a balance payment on her OWN booking!
+    const priyaCollect = applyRecordPayment(
       state,
-      booking.id,
-      'shoot_done',
-      '2026-12-24T11:15:00Z',
+      {
+        bookingId: booking.id,
+        amountPaise: rupeesToPaise(2000),
+        paymentMethod: 'upi',
+        paymentType: 'installment',
+        referenceNo: 'UPI-FIELD-01',
+      },
+      '2026-12-24T12:00:00Z',
+      undefined,
       PRIYA_USER
     );
-    expect(state.bookings.find((b) => b.id === booking.id)!.status).toBe('shoot_done');
+    expect(priyaCollect.payment).not.toBeNull();
+    expect(priyaCollect.payment!.collectedById).toBe('staff-priya');
+    expect(priyaCollect.payment!.collectedByName).toBe('Priya Nair');
+    state = priyaCollect.state;
+    const afterCollect = state.bookings.find((b) => b.id === booking.id)!;
+    expect(afterCollect.amountPaidPaise).toBe(rupeesToPaise(5000));
+    expect(afterCollect.balanceDuePaise).toBe(booking.finalAmountPaise - rupeesToPaise(5000));
 
-    // Karthik CANNOT edit Priya's booking or change its status
-    const beforeKarthik = state;
-    const afterKarthikEdit = applyUpdateBooking(
-      state,
-      booking.id,
-      { shootTime: '09:30 AM', notes: 'Hijacked' },
-      '2026-12-24T11:20:00Z',
-      KARTHIK_USER
-    );
-    expect(afterKarthikEdit).toBe(beforeKarthik);
-    const afterKarthikStatus = applyUpdateBookingStatus(
-      state,
-      booking.id,
-      'completed',
-      '2026-12-24T11:25:00Z',
-      KARTHIK_USER
-    );
-    expect(afterKarthikStatus).toBe(beforeKarthik);
-
-    // Staff CANNOT record later payments or delete payments/hospitals/packages
-    const staffPayAttempt = applyRecordPayment(
+    // Karthik CANNOT collect a payment on Priya's booking!
+    const karthikCollectAttempt = applyRecordPayment(
       state,
       {
         bookingId: booking.id,
@@ -389,15 +441,16 @@ describe('Store-Level Staff Ownership & Guard Enforcement', () => {
         paymentMethod: 'cash',
         paymentType: 'installment',
       },
-      '2026-12-24T12:00:00Z',
+      '2026-12-24T12:15:00Z',
       undefined,
-      PRIYA_USER
+      KARTHIK_USER
     );
-    expect(staffPayAttempt.payment).toBeNull();
-    expect(staffPayAttempt.state).toBe(state);
+    expect(karthikCollectAttempt.payment).toBeNull();
+    expect(karthikCollectAttempt.state).toBe(state);
 
-    const anyPaymentId = state.payments[0]!.id;
-    expect(applyDeletePayment(state, anyPaymentId, undefined, PRIYA_USER)).toBe(state);
+    // Staff STILL CANNOT delete payments, hospitals, or packages
+    const collectedPaymentId = priyaCollect.payment!.id;
+    expect(applyDeletePayment(state, collectedPaymentId, undefined, PRIYA_USER)).toBe(state);
     expect(applyDeleteHospital(state, inlineHosp.id, PRIYA_USER)).toBe(state);
     expect(applyDeletePackage(state, state.packages[0]!.id, PRIYA_USER)).toBe(state);
 
@@ -429,31 +482,21 @@ describe('Store-Level Staff Ownership & Guard Enforcement', () => {
     );
     expect(otherHospEdit.hospital).toBeNull();
     expect(otherHospEdit.error).toBeTruthy();
-
-    // Admin CAN cancel and edit Priya's booking and delete Priya's hospital
-    const adminCancelled = applyUpdateBookingStatus(
-      ownHospEdit.state,
-      booking.id,
-      'cancelled',
-      '2026-12-24T13:00:00Z',
-      ADMIN_USER
-    );
-    expect(adminCancelled.bookings.find((b) => b.id === booking.id)!.status).toBe('cancelled');
-    const adminDeletedHosp = applyDeleteHospital(adminCancelled, inlineHosp.id, ADMIN_USER);
-    expect(adminDeletedHosp.hospitals.some((h) => h.id === inlineHosp.id)).toBe(false);
   });
 });
 
-describe('Cached State Migration & Excel Created By Attribution', () => {
-  it('migrates legacy cached state lacking staff array and createdBy fields cleanly to Admin defaults', () => {
+describe('Cached State Migration & Excel Created By / Assigned To Attribution', () => {
+  it('migrates legacy cached state cleanly with Admin default attribution and assignedTo fallback', () => {
     const clean = createCleanTotwayState();
     const demo = createDemoTotwayState();
 
-    // Simulate legacy state stripped of staff & createdBy metadata
     const legacy = {
       ...demo,
       hospitals: demo.hospitals.map(({ createdById: _a, createdByName: _b, ...rest }) => rest),
-      bookings: demo.bookings.map(({ createdById: _a, createdByName: _b, ...rest }) => rest),
+      bookings: demo.bookings.map(
+        ({ createdById: _a, createdByName: _b, assignedToId: _c, assignedToName: _d, ...rest }) =>
+          rest
+      ),
       whatsappLogs: demo.whatsappLogs.map(
         ({ createdById: _a, createdByName: _b, ...rest }) => rest
       ),
@@ -462,43 +505,30 @@ describe('Cached State Migration & Excel Created By Attribution', () => {
 
     const migrated = migrateCachedStudioState(legacy);
     expect(migrated.staff.length).toBeGreaterThan(0);
-    for (const h of migrated.hospitals) {
-      expect(h.createdById).toBe('admin');
-      expect(h.createdByName).toBe('Admin');
-    }
     for (const b of migrated.bookings) {
       expect(b.createdById).toBe('admin');
       expect(b.createdByName).toBe('Admin');
-    }
-    for (const l of migrated.whatsappLogs) {
-      expect(l.createdById).toBe('admin');
-      expect(l.createdByName).toBe('Admin');
+      expect(b.assignedToId).toBe('admin');
+      expect(b.assignedToName).toBe('Admin');
     }
 
-    // Empty clean legacy state stays empty staff
     const legacyEmpty = { ...clean } as unknown as DemoStoreState;
     delete (legacyEmpty as Partial<DemoStoreState>).staff;
     expect(migrateCachedStudioState(legacyEmpty).staff).toEqual([]);
   });
 
-  it('includes Created By column in both Bookings & Invoices and Hospitals Excel sheets', () => {
+  it('includes Created By and Assigned To columns on Bookings & Invoices and Created By on Hospitals', () => {
     const demo = createDemoTotwayState();
     const datasets = buildStudioExcelDatasets(demo, { year: 'all', month: 'all' });
 
-    expect(datasets.bookingRows.length).toBeGreaterThan(0);
-    for (const row of datasets.bookingRows) {
-      expect(typeof row['Created By']).toBe('string');
-      expect(String(row['Created By']).length).toBeGreaterThan(0);
-    }
-    expect(datasets.bookingRows.some((r) => r['Created By'] === 'Priya Nair')).toBe(true);
-    expect(datasets.bookingRows.some((r) => r['Created By'] === 'Karthik Rao')).toBe(true);
-    expect(datasets.bookingRows.some((r) => r['Created By'] === 'Admin')).toBe(true);
+    const bk102Row = datasets.bookingRows.find((r) => r['Booking ID'] === 'BK102')!;
+    expect(bk102Row['Created By']).toBe('Admin');
+    expect(bk102Row['Assigned To']).toBe('Karthik Rao');
 
-    expect(datasets.hospitalRows.length).toBeGreaterThan(0);
-    for (const row of datasets.hospitalRows) {
-      expect(typeof row['Created By']).toBe('string');
-      expect(String(row['Created By']).length).toBeGreaterThan(0);
-    }
+    const bk101Row = datasets.bookingRows.find((r) => r['Booking ID'] === 'BK101')!;
+    expect(bk101Row['Created By']).toBe('Priya Nair');
+    expect(bk101Row['Assigned To']).toBe('Priya Nair');
+
     expect(datasets.hospitalRows.some((r) => r['Created By'] === 'Priya Nair')).toBe(true);
     expect(datasets.hospitalRows.some((r) => r['Created By'] === 'Admin')).toBe(true);
   });

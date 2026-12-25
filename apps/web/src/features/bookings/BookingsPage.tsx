@@ -10,21 +10,30 @@ import {
   Edit3,
   ExternalLink,
   FileText,
+  IndianRupee,
   List,
   Lock,
   MessageCircle,
+  Phone,
   Plus,
   Search,
   User,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { formatINR, type Booking, type BookingStatus } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
 import {
+  canAssignBooking,
   canEditBooking,
+  canRecordPaymentFor,
   canViewBooking,
+  getBookingOwnerId,
+  getBookingOwnerName,
   STAFF_ALLOWED_BOOKING_STATUSES,
 } from '../../utils/permissions';
+import { CollectBalanceModal } from '../../components/shared/CollectBalanceModal';
+import { QuickBabyPhotoButton } from '../../components/shared/QuickBabyPhotoButton';
 import {
   Badge,
   Button,
@@ -39,7 +48,6 @@ import {
   BOOKING_STATUS_META,
   compareTimeSlots,
   formatDateDisplay,
-  getInitials,
   getTodayISO,
 } from '../../utils/formatters';
 
@@ -74,11 +82,15 @@ export const BookingsPage: React.FC = () => {
     isAdmin,
     isStaff,
     setActiveNav,
+    bookingsStaffFilter,
+    setBookingsStaffFilter,
     openNewBookingModal,
     openEditBookingModal,
     openInvoicePreview,
     openWhatsAppComposer,
+    updateBooking,
     updateBookingStatus,
+    assignBooking,
     updateCustomerDriveLink,
   } = useStudio();
 
@@ -86,8 +98,8 @@ export const BookingsPage: React.FC = () => {
 
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [filterTab, setFilterTab] = useState<BookingFilterTab>('all');
-  const [creatorFilter, setCreatorFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [collectTarget, setCollectTarget] = useState<Booking | null>(null);
 
   // Booking Details Modal state
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
@@ -140,9 +152,13 @@ export const BookingsPage: React.FC = () => {
   }, [state.staff, state.bookings]);
 
   const visibleBookings = useMemo(() => {
-    if (!isAdmin || creatorFilter === 'all') return roleScopedBookings;
-    return roleScopedBookings.filter((b) => (b.createdById || 'admin') === creatorFilter);
-  }, [roleScopedBookings, isAdmin, creatorFilter]);
+    if (!isAdmin || bookingsStaffFilter === 'all') return roleScopedBookings;
+    return roleScopedBookings.filter(
+      (b) =>
+        (b.createdById || 'admin') === bookingsStaffFilter ||
+        getBookingOwnerId(b) === bookingsStaffFilter
+    );
+  }, [roleScopedBookings, isAdmin, bookingsStaffFilter]);
 
   const selectedBooking = useMemo(
     () => (selectedBookingId ? roleScopedBookings.find((b) => b.id === selectedBookingId) ?? null : null),
@@ -373,15 +389,15 @@ export const BookingsPage: React.FC = () => {
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto shrink-0">
               {isAdmin && (
                 <Select
-                  aria-label="Filter by creator"
-                  value={creatorFilter}
-                  onChange={(e) => setCreatorFilter(e.target.value)}
-                  className="sm:w-44"
+                  aria-label="Filter by team member"
+                  value={bookingsStaffFilter}
+                  onChange={(e) => setBookingsStaffFilter(e.target.value)}
+                  className="sm:w-48"
                 >
-                  <option value="all">Created by: All</option>
+                  <option value="all">Team: All</option>
                   {creatorFilterOptions.map((opt) => (
                     <option key={opt.id} value={opt.id}>
-                      By {opt.name}
+                      {opt.name}
                     </option>
                   ))}
                 </Select>
@@ -457,17 +473,14 @@ export const BookingsPage: React.FC = () => {
                           >
                             <td className="py-4 px-5">
                               <div className="flex items-center gap-3">
-                                {booking.babyPhotoUrl || customer?.babyPhotoUrl ? (
-                                  <img
-                                    src={booking.babyPhotoUrl || customer?.babyPhotoUrl}
-                                    alt={booking.babyName || customer?.name || 'Baby'}
-                                    className="h-10 w-10 rounded-full object-cover border border-[var(--border)] shrink-0"
-                                  />
-                                ) : (
-                                  <div className="h-10 w-10 rounded-full bg-[var(--secondary)] text-[var(--primary)] font-semibold text-xs flex items-center justify-center shrink-0">
-                                    {getInitials(booking.babyName || customer?.name || 'T')}
-                                  </div>
-                                )}
+                                <QuickBabyPhotoButton
+                                  photoUrl={booking.babyPhotoUrl || customer?.babyPhotoUrl}
+                                  label={booking.babyName || customer?.name || 'Baby'}
+                                  canEdit={canEditBooking(currentUser, booking)}
+                                  onUploaded={(dataUrl) =>
+                                    updateBooking(booking.id, { babyPhotoUrl: dataUrl })
+                                  }
+                                />
                                 <div className="min-w-0">
                                   <div className="font-medium text-[var(--fg)] truncate">
                                     {customer?.name || 'Customer'}
@@ -483,9 +496,19 @@ export const BookingsPage: React.FC = () => {
                                     {isAdmin && booking.createdByName && (
                                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--secondary)] text-[10px] font-medium text-[var(--fg-muted)]">
                                         <User className="w-2.5 h-2.5 text-[var(--primary)]" />
-                                        By {booking.createdByName}
+                                        {getBookingOwnerId(booking) !== booking.createdById
+                                          ? `Assigned: ${getBookingOwnerName(booking)}`
+                                          : `By ${booking.createdByName}`}
                                       </span>
                                     )}
+                                    {isStaff &&
+                                      booking.createdById === 'admin' &&
+                                      getBookingOwnerId(booking) ===
+                                        (currentUser?.staffId || currentUser?.id) && (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--info-bg)] text-[10px] font-medium text-[var(--info)]">
+                                          Assigned by Admin
+                                        </span>
+                                      )}
                                   </div>
                                 </div>
                               </div>
@@ -554,17 +577,14 @@ export const BookingsPage: React.FC = () => {
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          {booking.babyPhotoUrl || customer?.babyPhotoUrl ? (
-                            <img
-                              src={booking.babyPhotoUrl || customer?.babyPhotoUrl}
-                              alt={booking.babyName || customer?.name || 'Baby'}
-                              className="h-10 w-10 rounded-full object-cover border border-[var(--border)] shrink-0"
-                            />
-                          ) : (
-                            <div className="h-10 w-10 rounded-full bg-[var(--secondary)] text-[var(--primary)] font-semibold text-xs flex items-center justify-center shrink-0">
-                              {getInitials(booking.babyName || customer?.name || 'T')}
-                            </div>
-                          )}
+                          <QuickBabyPhotoButton
+                            photoUrl={booking.babyPhotoUrl || customer?.babyPhotoUrl}
+                            label={booking.babyName || customer?.name || 'Baby'}
+                            canEdit={canEditBooking(currentUser, booking)}
+                            onUploaded={(dataUrl) =>
+                              updateBooking(booking.id, { babyPhotoUrl: dataUrl })
+                            }
+                          />
                           <div className="min-w-0">
                             <div className="font-medium text-sm text-[var(--fg)] truncate">
                               {customer?.name || 'Customer'}
@@ -576,9 +596,19 @@ export const BookingsPage: React.FC = () => {
                               </span>
                               {isAdmin && booking.createdByName && (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--secondary)] text-[10px] font-medium text-[var(--fg-muted)]">
-                                  By {booking.createdByName}
+                                  {getBookingOwnerId(booking) !== booking.createdById
+                                    ? `Assigned: ${getBookingOwnerName(booking)}`
+                                    : `By ${booking.createdByName}`}
                                 </span>
                               )}
+                              {isStaff &&
+                                booking.createdById === 'admin' &&
+                                getBookingOwnerId(booking) ===
+                                  (currentUser?.staffId || currentUser?.id) && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--info-bg)] text-[10px] font-medium text-[var(--info)]">
+                                    Assigned by Admin
+                                  </span>
+                                )}
                             </div>
                           </div>
                         </div>
@@ -610,6 +640,49 @@ export const BookingsPage: React.FC = () => {
                           <Badge tone="success">Paid</Badge>
                         )}
                       </div>
+
+                      {/* 1-Tap Field Quick Actions (Call, WhatsApp, Collect Balance) */}
+                      {!isCancelled && (
+                        <div
+                          className="flex flex-wrap items-center gap-2 pt-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {customer?.whatsappNumber && (
+                            <a
+                              href={`tel:${customer.whatsappNumber.replace(/\s+/g, '')}`}
+                              className="min-h-[38px] px-3 rounded-xl bg-[var(--secondary)] text-[var(--fg)] border border-[var(--border)] text-xs font-medium inline-flex items-center gap-1.5"
+                            >
+                              <Phone className="w-3.5 h-3.5 text-[var(--primary)]" />
+                              Call
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openWhatsAppComposer({
+                                bookingId: booking.id,
+                                customerId: booking.customerId,
+                                eventKey: 'booking_confirmation',
+                              })
+                            }
+                            className="min-h-[38px] px-3 rounded-xl bg-[var(--whatsapp)]/12 text-[var(--whatsapp)] border border-[var(--whatsapp)]/25 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            WhatsApp
+                          </button>
+                          {booking.balanceDuePaise > 0 &&
+                            canRecordPaymentFor(currentUser, booking) && (
+                              <button
+                                type="button"
+                                onClick={() => setCollectTarget(booking)}
+                                className="min-h-[38px] px-3 rounded-xl bg-[var(--primary)] text-[var(--primary-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ml-auto tabular-nums"
+                              >
+                                <IndianRupee className="w-3.5 h-3.5" />
+                                Collect
+                              </button>
+                            )}
+                        </div>
+                      )}
                     </Card>
                   );
                 })}
@@ -882,14 +955,51 @@ export const BookingsPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+              {/* Admin-Only Staff Assignment Control */}
+              {canAssignBooking(currentUser) && (
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+                    <UserCheck className="w-3.5 h-3.5 text-[var(--primary)]" />
+                    <span>Assigned Photographer / Staff</span>
+                  </div>
+                  <div className="w-full sm:w-52">
+                    <Select
+                      aria-label="Assign booking to staff"
+                      value={getBookingOwnerId(selectedBooking)}
+                      onChange={(e) => assignBooking(selectedBooking.id, e.target.value)}
+                    >
+                      <option value="admin">Admin (Studio Owner)</option>
+                      {state.staff.map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.name}
+                          {!member.isActive ? ' (Disabled)' : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Primary Actions */}
-            <div
-              className={`grid grid-cols-1 gap-2.5 ${
-                isAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
-              }`}
-            >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {selectedBooking.status !== 'cancelled' &&
+                selectedBooking.balanceDuePaise > 0 &&
+                canRecordPaymentFor(currentUser, selectedBooking) && (
+                  <Button
+                    variant="primary"
+                    className="w-full"
+                    onClick={() => {
+                      const target = selectedBooking;
+                      setSelectedBookingId(null);
+                      setCollectTarget(target);
+                    }}
+                  >
+                    <IndianRupee className="w-4 h-4" />
+                    Collect {formatINR(selectedBooking.balanceDuePaise)}
+                  </Button>
+                )}
+
               {detailInvoice && (
                 <Button
                   variant="secondary"
@@ -932,6 +1042,16 @@ export const BookingsPage: React.FC = () => {
                   <Edit3 className="w-4 h-4" />
                   Edit Booking
                 </Button>
+              )}
+
+              {detailCustomer?.whatsappNumber && (
+                <a
+                  href={`tel:${detailCustomer.whatsappNumber.replace(/\s+/g, '')}`}
+                  className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-[12px] text-sm font-medium bg-[var(--card)] text-[var(--fg)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors w-full"
+                >
+                  <Phone className="w-4 h-4 text-[var(--primary)]" />
+                  Call Customer
+                </a>
               )}
             </div>
 
@@ -1060,6 +1180,14 @@ export const BookingsPage: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      <CollectBalanceModal
+        booking={collectTarget}
+        customerName={
+          collectTarget ? customerMap.get(collectTarget.customerId)?.name : undefined
+        }
+        onClose={() => setCollectTarget(null)}
+      />
     </div>
   );
 };

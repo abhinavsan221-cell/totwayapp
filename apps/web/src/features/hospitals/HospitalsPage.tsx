@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Calendar,
@@ -40,6 +40,7 @@ import {
   canDelete,
   canEditHospital,
   canViewBooking,
+  canViewHospitalRevenue,
 } from '../../utils/permissions';
 
 export const HospitalsPage: React.FC = () => {
@@ -47,11 +48,15 @@ export const HospitalsPage: React.FC = () => {
     currentUser,
     isAdmin,
     state,
+    hospitalAddRequestSeq,
     upsertHospital,
     deleteHospital,
     openNewBookingModal,
     openInvoicePreview,
   } = useStudio();
+
+  const showRevenue = canViewHospitalRevenue(currentUser);
+  const lastHandledAddSeq = useRef(0);
 
   const todayISO = getTodayISO();
 
@@ -149,6 +154,13 @@ export const HospitalsPage: React.FC = () => {
     setModalOpen(true);
   };
 
+  useEffect(() => {
+    if (hospitalAddRequestSeq > 0 && hospitalAddRequestSeq !== lastHandledAddSeq.current) {
+      lastHandledAddSeq.current = hospitalAddRequestSeq;
+      openAddModal();
+    }
+  }, [hospitalAddRequestSeq]);
+
   const openEditModal = (hospital: Hospital) => {
     if (!canEditHospital(currentUser, hospital)) return;
     setEditingHospital(hospital);
@@ -205,7 +217,7 @@ export const HospitalsPage: React.FC = () => {
         subtitle={
           isAdmin
             ? "Track which hospitals you've shot at, shoot dates, and details."
-            : 'View saved hospitals, shoot counts & revenue, and add or edit hospitals you added.'
+            : 'Hospital contacts, addresses, shoot counts, and add or edit hospitals you added.'
         }
         actions={
           <Button onClick={openAddModal}>
@@ -361,12 +373,14 @@ export const HospitalsPage: React.FC = () => {
                               {latestShootDate ? formatDateDisplay(latestShootDate) : '—'}
                             </div>
                           </div>
-                          <div>
-                            <div className="text-[var(--fg-subtle)]">Revenue</div>
-                            <div className="text-sm font-semibold text-[var(--primary)] mt-0.5">
-                              {formatINR(totalRevenuePaise)}
+                          {showRevenue && (
+                            <div>
+                              <div className="text-[var(--fg-subtle)]">Revenue</div>
+                              <div className="text-sm font-semibold text-[var(--primary)] mt-0.5">
+                                {formatINR(totalRevenuePaise)}
+                              </div>
                             </div>
-                          </div>
+                          )}
                         </div>
 
                         <span className="h-8 w-8 rounded-full bg-[var(--secondary)] text-[var(--fg-muted)] flex items-center justify-center shrink-0">
@@ -415,61 +429,84 @@ export const HospitalsPage: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Chronological Shoots List */}
-                      {shoots.length === 0 ? (
-                        <div className="py-6 text-center text-xs text-[var(--fg-muted)] rounded-xl bg-[var(--card)] border border-[var(--border-subtle)]">
-                          No shoots recorded at this hospital yet.
-                        </div>
-                      ) : (
-                        <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] divide-y divide-[var(--border-subtle)] overflow-hidden">
-                          {shoots.map((shoot) => {
-                            const cust = customerMap.get(shoot.customerId);
-                            const pkg = packageMap.get(shoot.packageId);
-                            const inv = invoiceByBookingMap.get(shoot.id);
-                            const stMeta = BOOKING_STATUS_META[shoot.status];
+                      {/* Chronological Shoots List (Staff sees only own/assigned shoots + studio count, never ₹ revenue) */}
+                      {(() => {
+                        const visibleShoots = showRevenue
+                          ? shoots
+                          : shoots.filter((s) => canViewBooking(currentUser, s));
+                        const hiddenOtherCount = shoots.length - visibleShoots.length;
 
-                            return (
-                              <div
-                                key={shoot.id}
-                                className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                              >
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
-                                  <span className="font-semibold text-[var(--fg)] tabular-nums">
-                                    {formatDateDisplay(shoot.shootDate)}
-                                  </span>
-                                  <span className="text-[var(--primary)] font-medium">
-                                    {shoot.shootTime}
-                                  </span>
-                                  <span className="text-[var(--fg)] font-medium">
-                                    {cust?.name || 'Customer'}
-                                    {shoot.babyName ? ` (${shoot.babyName})` : ''}
-                                  </span>
-                                  <span className="text-[var(--fg-muted)]">
-                                    {pkg?.name || inv?.snapshot.packageName || 'Package'}
-                                  </span>
-                                </div>
+                        if (visibleShoots.length === 0) {
+                          return (
+                            <div className="py-6 text-center text-xs text-[var(--fg-muted)] rounded-xl bg-[var(--card)] border border-[var(--border-subtle)]">
+                              {hiddenOtherCount > 0
+                                ? `${hiddenOtherCount} other studio shoot${hiddenOtherCount === 1 ? '' : 's'} recorded here — none assigned to you yet.`
+                                : 'No shoots recorded at this hospital yet.'}
+                            </div>
+                          );
+                        }
 
-                                <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-                                  <span className="font-medium text-[var(--fg)] tabular-nums">
-                                    {formatINR(shoot.finalAmountPaise)}
-                                  </span>
-                                  <Badge tone={stMeta.tone}>{stMeta.label}</Badge>
-                                  {inv && canViewBooking(currentUser, shoot) && (
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      title="View invoice"
-                                      onClick={() => openInvoicePreview(inv.id)}
-                                    >
-                                      <FileText className="w-3.5 h-3.5" />
-                                    </Button>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
+                        return (
+                          <div className="space-y-2">
+                            <div className="rounded-xl bg-[var(--card)] border border-[var(--border)] divide-y divide-[var(--border-subtle)] overflow-hidden">
+                              {visibleShoots.map((shoot) => {
+                                const cust = customerMap.get(shoot.customerId);
+                                const pkg = packageMap.get(shoot.packageId);
+                                const inv = invoiceByBookingMap.get(shoot.id);
+                                const stMeta = BOOKING_STATUS_META[shoot.status];
+
+                                return (
+                                  <div
+                                    key={shoot.id}
+                                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                                      <span className="font-semibold text-[var(--fg)] tabular-nums">
+                                        {formatDateDisplay(shoot.shootDate)}
+                                      </span>
+                                      <span className="text-[var(--primary)] font-medium">
+                                        {shoot.shootTime}
+                                      </span>
+                                      <span className="text-[var(--fg)] font-medium">
+                                        {cust?.name || 'Customer'}
+                                        {shoot.babyName ? ` (${shoot.babyName})` : ''}
+                                      </span>
+                                      <span className="text-[var(--fg-muted)]">
+                                        {pkg?.name || inv?.snapshot.packageName || 'Package'}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                                      {showRevenue && (
+                                        <span className="font-medium text-[var(--fg)] tabular-nums">
+                                          {formatINR(shoot.finalAmountPaise)}
+                                        </span>
+                                      )}
+                                      <Badge tone={stMeta.tone}>{stMeta.label}</Badge>
+                                      {inv && canViewBooking(currentUser, shoot) && (
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          title="View invoice"
+                                          onClick={() => openInvoicePreview(inv.id)}
+                                        >
+                                          <FileText className="w-3.5 h-3.5" />
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                            {hiddenOtherCount > 0 && (
+                              <p className="text-[11px] text-[var(--fg-subtle)] px-1">
+                                Plus {hiddenOtherCount} other studio shoot
+                                {hiddenOtherCount === 1 ? '' : 's'} at this hospital.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </Card>

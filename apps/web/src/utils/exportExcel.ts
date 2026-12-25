@@ -322,6 +322,7 @@ export function buildStudioExcelDatasets(
       'Payment Status': isCancelled ? 'Cancelled' : PAYMENT_STATUS_META[b.paymentStatus].label,
       'Booking Status': BOOKING_STATUS_META[b.status].label,
       'Created By': b.createdByName || 'Admin',
+      'Assigned To': b.assignedToName || b.createdByName || 'Admin',
       'External Backup Drive Link (Private)':
         b.driveFolderUrl?.trim() || cust?.driveFolderUrl?.trim() || '',
       Notes: b.notes ?? '',
