@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   calculateBookingPricing,
+  computeDeliveryDeadline,
   formatINR,
   rupeesToPaise,
   validateOfferForBooking,
@@ -806,6 +807,9 @@ export const BookingFormModal: React.FC = () => {
     const { customerName, hospitalName, packageName } = createdResult;
     const isPaid = liveBooking.paymentStatus === 'paid';
     const roomLabel = formatRoomBadge(liveBooking.roomNumber);
+    const linkedTask = (state.editingTasks ?? []).find((t) => t.invoiceId === liveInvoice.id);
+    const expectedDeliveryDate =
+      linkedTask?.deliveryDeadline || computeDeliveryDeadline(liveInvoice.issuedAt);
 
     return (
       <Modal
@@ -873,6 +877,16 @@ export const BookingFormModal: React.FC = () => {
                 {isPaid ? 'Paid' : 'Not Paid'}
               </div>
             </div>
+          </div>
+
+          {/* Automatic Editor & 3-Day Delivery Reminder Confirmation */}
+          <div className="px-4 py-3 rounded-2xl bg-[var(--primary)]/8 border border-[var(--primary)]/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-[var(--fg)]">
+              Automatically sent to <span className="text-[var(--primary)] font-semibold">Editor Dashboard</span>
+            </span>
+            <Badge tone="primary" className="tabular-nums">
+              Delivery due {formatDateDisplay(expectedDeliveryDate)} (3-day reminder active)
+            </Badge>
           </div>
 
           {/* 1-Tap Paid / Not Paid Switch before Sending Invoice */}

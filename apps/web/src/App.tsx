@@ -6,11 +6,13 @@ import { BookingFormModal } from './features/bookings/BookingFormModal';
 import { BookingsPage } from './features/bookings/BookingsPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { StaffDashboardPage } from './features/dashboard/StaffDashboardPage';
+import { EditorDashboardPage } from './features/editor/EditorDashboardPage';
 import { HospitalsPage } from './features/hospitals/HospitalsPage';
 import { CustomersHubPage } from './features/hubs/CustomersHubPage';
 import { MoneyHubPage } from './features/hubs/MoneyHubPage';
 import { StudioHubPage } from './features/hubs/StudioHubPage';
 import { InvoicePreviewModal } from './features/invoices/InvoicePreviewModal';
+import { InvoicesPage } from './features/invoices/InvoicesPage';
 import { WhatsAppComposerModal } from './features/whatsapp/WhatsAppComposerModal';
 import { WhatsAppPage } from './features/whatsapp/WhatsAppPage';
 import { useStudio, type NavSection } from './store/StudioContext';
@@ -18,7 +20,8 @@ import { canAccessSection, getDefaultSectionForUser } from './utils/permissions'
 
 const INTRO_SESSION_KEY = 'totway_intro_played_v2';
 
-function getPageTransitionKey(activeNav: NavSection, isStaff: boolean): string {
+function getPageTransitionKey(activeNav: NavSection, isStaff: boolean, isEditor: boolean): string {
+  if (isEditor) return 'editor-dashboard';
   if (isStaff) return activeNav;
   switch (activeNav) {
     case 'customers':
@@ -42,12 +45,19 @@ function getPageTransitionKey(activeNav: NavSection, isStaff: boolean): string {
 function renderActiveModule(
   activeNav: NavSection,
   isStaff: boolean,
+  isEditor: boolean,
   onReplayIntro: () => void
 ): React.ReactNode {
+  if (isEditor) {
+    return <EditorDashboardPage />;
+  }
+
   if (isStaff) {
     switch (activeNav) {
       case 'bookings':
         return <BookingsPage />;
+      case 'invoices':
+        return <InvoicesPage initialTab="invoices" hideTopTabs />;
       case 'hospitals':
         return <HospitalsPage />;
       case 'whatsapp':
@@ -75,6 +85,8 @@ function renderActiveModule(
       return <MoneyHubPage activeTab="payments" />;
     case 'expenses':
       return <MoneyHubPage activeTab="expenses" />;
+    case 'editor':
+      return <EditorDashboardPage />;
     case 'whatsapp':
       return <WhatsAppPage />;
     case 'packages':
@@ -103,7 +115,7 @@ function renderActiveModule(
 }
 
 export const App: React.FC = () => {
-  const { currentUser, isStaff, activeNav, theme } = useStudio();
+  const { currentUser, isStaff, isEditor, activeNav, theme } = useStudio();
 
   const [showIntro, setShowIntro] = useState<boolean>(() => {
     try {
@@ -153,14 +165,14 @@ export const App: React.FC = () => {
     <>
       {showIntro && <TotwayLogoIntro onComplete={handleIntroComplete} />}
       <AppShell>
-        <div key={getPageTransitionKey(effectiveNav, isStaff)} className="totway-page-enter">
-          {renderActiveModule(effectiveNav, isStaff, handleReplayIntro)}
+        <div key={getPageTransitionKey(effectiveNav, isStaff, isEditor)} className="totway-page-enter">
+          {renderActiveModule(effectiveNav, isStaff, isEditor, handleReplayIntro)}
         </div>
       </AppShell>
 
-      <BookingFormModal />
+      {!isEditor && <BookingFormModal />}
       <InvoicePreviewModal />
-      <WhatsAppComposerModal />
+      {!isEditor && <WhatsAppComposerModal />}
     </>
   );
 };

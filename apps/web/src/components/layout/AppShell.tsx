@@ -4,12 +4,14 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  Bell,
   Building2,
   CalendarDays,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CornerDownLeft,
+  FileText,
   IndianRupee,
   Info,
   LayoutDashboard,
@@ -22,6 +24,7 @@ import {
   Plus,
   Search,
   Settings,
+  Sparkles,
   Sun,
   User,
   Users,
@@ -31,6 +34,7 @@ import { formatINR } from '@totway/shared';
 import { useStudio, type NavSection, type ToastItem } from '../../store/StudioContext';
 import {
   BOOKING_STATUS_META,
+  EDITING_STATUS_META,
   formatDateDisplay,
   getInitials,
   PAYMENT_STATUS_META,
@@ -50,6 +54,7 @@ const ADMIN_NAV_ITEMS: NavItemConfig[] = [
   { id: 'bookings', label: 'Bookings', mobileTitle: 'Bookings', icon: CalendarDays },
   { id: 'customers', label: 'Customers', mobileTitle: 'Customers', icon: Users },
   { id: 'invoices', label: 'Money', mobileTitle: 'Money', icon: IndianRupee },
+  { id: 'editor', label: 'Editor', mobileTitle: 'Editor', icon: Sparkles },
   { id: 'whatsapp', label: 'WhatsApp', mobileTitle: 'WhatsApp', icon: MessageCircle },
   { id: 'settings', label: 'Studio', mobileTitle: 'Studio', icon: Settings },
 ];
@@ -57,8 +62,13 @@ const ADMIN_NAV_ITEMS: NavItemConfig[] = [
 const STAFF_NAV_ITEMS: NavItemConfig[] = [
   { id: 'dashboard', label: 'Home', mobileTitle: 'Home', icon: LayoutDashboard },
   { id: 'bookings', label: 'My Bookings', mobileTitle: 'My Bookings', icon: CalendarDays },
+  { id: 'invoices', label: 'Invoices', mobileTitle: 'Invoices', icon: FileText },
   { id: 'hospitals', label: 'Hospitals', mobileTitle: 'Hospitals', icon: Building2 },
   { id: 'whatsapp', label: 'WhatsApp', mobileTitle: 'WhatsApp', icon: MessageCircle },
+];
+
+const EDITOR_NAV_ITEMS: NavItemConfig[] = [
+  { id: 'editor', label: 'Editor Dashboard', mobileTitle: 'Editor', icon: Sparkles },
 ];
 
 const ADMIN_MOBILE_PRIMARY_TABS: NavSection[] = ['dashboard', 'bookings', 'customers', 'invoices'];
@@ -69,13 +79,15 @@ const ADMIN_MORE_SHEET_ITEMS: {
   subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
+  { id: 'editor', title: 'Editor & Delivery', subtitle: 'Tasks & 3-day reminders', icon: Sparkles },
   { id: 'whatsapp', title: 'WhatsApp', subtitle: 'Send messages & connect', icon: MessageCircle },
   { id: 'settings', title: 'Studio Setup', subtitle: 'Packages, Team & Settings', icon: Settings },
 ];
 
 const SIDEBAR_STORAGE_KEY = 'totway_sidebar_collapsed_v1';
 
-function normalizeNav(nav: NavSection, isStaff: boolean): NavSection {
+function normalizeNav(nav: NavSection, isStaff: boolean, isEditor: boolean): NavSection {
+  if (isEditor) return 'editor';
   if (isStaff) return nav;
   if (nav === 'galleries' || nav === 'hospitals') return 'customers';
   if (nav === 'payments' || nav === 'expenses') return 'invoices';
@@ -161,7 +173,7 @@ export const ToastStack: React.FC = () => {
 
 interface SearchEntry {
   key: string;
-  group: 'Bookings' | 'Customers' | 'Invoices' | 'Hospitals';
+  group: 'Bookings' | 'Customers' | 'Invoices' | 'Hospitals' | 'Editing Tasks';
   title: string;
   subtitle: string;
   meta?: string;
@@ -176,6 +188,7 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
   const {
     currentUser,
     isStaff,
+    isEditor,
     state,
     setActiveNav,
     openEditBookingModal,
@@ -215,6 +228,32 @@ const QuickSearchModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
 
   const entries = useMemo<SearchEntry[]>(() => {
     const q = query.trim().toLowerCase();
+
+    // Editor Quick Search strictly covers Editing Tasks (never financial / Admin records)
+    if (isEditor) {
+      const tasks = (state.editingTasks ?? []).filter((t) => {
+        if (!q) return true;
+        return `${t.customerName} ${t.customerPhone} ${t.invoiceNumber} ${t.packageName}`
+          .toLowerCase()
+          .includes(q);
+      });
+      return tasks.slice(0, 6).map((t) => {
+        const em = EDITING_STATUS_META[t.status];
+        return {
+          key: `edit-${t.id}`,
+          group: 'Editing Tasks',
+          title: `${t.customerName} · ${t.invoiceNumber}`,
+          subtitle: `${t.packageName} · Due ${formatDateDisplay(t.deliveryDeadline)}`,
+          badgeLabel: em.label,
+          badgeTone: em.tone,
+          onSelect: () => {
+            setActiveNav('editor');
+            onClose();
+          },
+        };
+      });
+    }
+
     if (!q) {
       return visibleBookings.slice(0, 5).map((b) => {
         const cust = customerById.get(b.customerId);
@@ -509,7 +548,9 @@ export interface AppShellProps {
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const {
     currentUser,
+    isAdmin,
     isStaff,
+    isEditor,
     theme,
     toggleTheme,
     activeNav,
@@ -531,9 +572,26 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const [searchOpen, setSearchOpen] = useState(false);
 
   const mainScrollRef = useRef<HTMLElement | null>(null);
-  const navItems = isStaff ? STAFF_NAV_ITEMS : ADMIN_NAV_ITEMS;
-  const currentPrimaryNav = normalizeNav(activeNav, isStaff);
+  const navItems = isEditor
+    ? EDITOR_NAV_ITEMS
+    : isStaff
+      ? STAFF_NAV_ITEMS
+      : ADMIN_NAV_ITEMS;
+  const currentPrimaryNav = normalizeNav(activeNav, isStaff, isEditor);
   const homeSection = getDefaultSectionForUser(currentUser);
+
+  const unreadRoleAlerts = useMemo(() => {
+    if (!isAdmin && !isEditor) return 0;
+    const role = isAdmin ? 'admin' : 'editor';
+    return (state.notifications ?? []).filter((n) => n.recipientRole === role && !n.isRead).length;
+  }, [isAdmin, isEditor, state.notifications]);
+
+  const overdueTasksCount = useMemo(() => {
+    if (!isAdmin && !isEditor) return 0;
+    return (state.editingTasks ?? []).filter((t) => t.status === 'overdue').length;
+  }, [isAdmin, isEditor, state.editingTasks]);
+
+  const editorBadgeCount = unreadRoleAlerts > 0 ? unreadRoleAlerts : overdueTasksCount;
 
   const logoSrc =
     theme === 'dark' ? './assets/totway-logo-light.png' : './assets/totway-logo-dark.png';
@@ -543,9 +601,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     [currentPrimaryNav, navItems]
   );
 
-  const isMoreTabActive = isStaff
+  const isMoreTabActive = isEditor
     ? moreSheetOpen
-    : moreSheetOpen || !ADMIN_MOBILE_PRIMARY_TABS.includes(currentPrimaryNav);
+    : isStaff
+      ? moreSheetOpen || currentPrimaryNav === 'hospitals'
+      : moreSheetOpen || !ADMIN_MOBILE_PRIMARY_TABS.includes(currentPrimaryNav);
 
   useEffect(() => {
     try {
@@ -586,6 +646,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       {navItems.map((item) => {
         const Icon = item.icon;
         const isActive = currentPrimaryNav === item.id;
+        const showEditorCount = item.id === 'editor' && editorBadgeCount > 0;
         return (
           <button
             key={item.id}
@@ -593,7 +654,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             onClick={() => handleNavigate(item.id)}
             title={collapsed ? item.label : undefined}
             aria-current={isActive ? 'page' : undefined}
-            className={`w-full flex items-center ${
+            className={`relative w-full flex items-center ${
               collapsed ? 'justify-center px-0 h-11' : 'gap-3 px-3.5 h-10'
             } rounded-xl text-sm transition-all duration-150 cursor-pointer ${
               isActive
@@ -602,7 +663,15 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             }`}
           >
             <Icon className="w-[18px] h-[18px] shrink-0" />
-            {!collapsed && <span className="truncate">{item.label}</span>}
+            {!collapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+            {showEditorCount && !collapsed && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[var(--danger)] text-white tabular-nums shrink-0">
+                {editorBadgeCount}
+              </span>
+            )}
+            {showEditorCount && collapsed && (
+              <span className="absolute top-2 right-2.5 h-2 w-2 rounded-full bg-[var(--danger)]" />
+            )}
           </button>
         );
       })}
@@ -614,7 +683,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       {collapsed ? (
         <div className="flex flex-col items-center gap-2">
           <div
-            title={`${currentUser?.name ?? 'User'}${isStaff ? ' (Staff)' : ''}`}
+            title={`${currentUser?.name ?? 'User'}${isStaff ? ' (Staff)' : isEditor ? ' (Editor)' : ''}`}
             className="h-9 w-9 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-xs font-semibold flex items-center justify-center"
           >
             {getInitials(currentUser?.name ?? 'User')}
@@ -642,6 +711,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               {isStaff && (
                 <Badge tone="primary" className="text-[10px] px-1.5 py-0 shrink-0">
                   Staff
+                </Badge>
+              )}
+              {isEditor && (
+                <Badge tone="info" className="text-[10px] px-1.5 py-0 shrink-0">
+                  Editor
                 </Badge>
               )}
             </div>
@@ -776,7 +850,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             <span className="flex items-center gap-2.5 min-w-0">
               <Search className="w-4 h-4 text-[var(--primary)] shrink-0" />
               <span className="truncate">
-                {isStaff ? 'Search my bookings or hospitals...' : 'Search customer, phone, booking...'}
+                {isEditor
+                  ? 'Search editing tasks, invoice, customer...'
+                  : isStaff
+                    ? 'Search my bookings or hospitals...'
+                    : 'Search customer, phone, booking...'}
               </span>
             </span>
           </button>
@@ -786,6 +864,28 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <Badge tone="primary" className="hidden sm:inline-flex">
                 Staff · {currentUser?.name}
               </Badge>
+            )}
+            {isEditor && (
+              <Badge tone="info" className="hidden sm:inline-flex">
+                Editor · {currentUser?.name}
+              </Badge>
+            )}
+
+            {(isAdmin || isEditor) && (
+              <button
+                type="button"
+                onClick={() => handleNavigate('editor')}
+                aria-label="Delivery reminders and notifications"
+                title="Editor & Delivery Alerts"
+                className="relative h-10 w-10 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)]/50 text-[var(--fg-muted)] hover:text-[var(--fg)] flex items-center justify-center cursor-pointer"
+              >
+                <Bell className="w-[18px] h-[18px]" />
+                {editorBadgeCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--danger)] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    {editorBadgeCount}
+                  </span>
+                )}
+              </button>
             )}
 
             <button
@@ -798,14 +898,16 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               {theme === 'light' ? <Moon className="w-[18px] h-[18px]" /> : <Sun className="w-[18px] h-[18px]" />}
             </button>
 
-            <button
-              type="button"
-              onClick={() => openNewBookingModal()}
-              className="h-10 px-4 rounded-full bg-[var(--primary)] text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] text-sm font-medium inline-flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4 stroke-[2.25]" />
-              <span>New Booking</span>
-            </button>
+            {!isEditor && (
+              <button
+                type="button"
+                onClick={() => openNewBookingModal()}
+                className="h-10 px-4 rounded-full bg-[var(--primary)] text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] text-sm font-medium inline-flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 stroke-[2.25]" />
+                <span>New Booking</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -828,9 +930,29 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 Staff
               </Badge>
             )}
+            {isEditor && (
+              <Badge tone="info" className="text-[10px] px-1.5 py-0 shrink-0">
+                Editor
+              </Badge>
+            )}
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
+            {(isAdmin || isEditor) && (
+              <button
+                type="button"
+                onClick={() => handleNavigate('editor')}
+                aria-label="Delivery alerts"
+                className="relative min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+              >
+                <Bell className="w-5 h-5" />
+                {editorBadgeCount > 0 && (
+                  <span className="absolute top-2 right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--danger)] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {editorBadgeCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -865,14 +987,45 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           aria-label="Mobile navigation"
           className="md:hidden shrink-0 z-40 bg-[var(--card)] border-t border-[var(--border)] px-1.5 pt-1 pb-safe no-print"
         >
-          {isStaff ? (
+          {isEditor ? (
+            /* Editor 2-Tab Focused Bottom Bar */
+            <div className="grid grid-cols-2 gap-1 max-w-sm mx-auto">
+              <button
+                type="button"
+                onClick={() => handleNavigate('editor')}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
+                  !moreSheetOpen ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
+                }`}
+              >
+                {!moreSheetOpen && (
+                  <span className="absolute top-0.5 h-0.5 w-10 rounded-full bg-[var(--primary)]" />
+                )}
+                <Sparkles className="w-5 h-5" />
+                <span className="text-[10px] font-medium leading-tight">Editor Tasks</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMoreSheetOpen((v) => !v)}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl cursor-pointer ${
+                  moreSheetOpen ? 'text-[var(--primary)]' : 'text-[var(--fg-muted)]'
+                }`}
+              >
+                {moreSheetOpen && (
+                  <span className="absolute top-0.5 h-0.5 w-10 rounded-full bg-[var(--primary)]" />
+                )}
+                <User className="w-5 h-5" />
+                <span className="text-[10px] font-medium leading-tight">Profile</span>
+              </button>
+            </div>
+          ) : isStaff ? (
             /* Staff 5-Tab Hospital Field App Bottom Bar */
             <div className="grid grid-cols-5 gap-0.5 max-w-lg mx-auto">
               {(
                 [
                   { id: 'dashboard' as const, label: 'Home', icon: LayoutDashboard },
                   { id: 'bookings' as const, label: 'Bookings', icon: CalendarDays },
-                  { id: 'hospitals' as const, label: 'Hospitals', icon: Building2 },
+                  { id: 'invoices' as const, label: 'Invoices', icon: FileText },
                   { id: 'whatsapp' as const, label: 'WhatsApp', icon: MessageCircle },
                 ]
               ).map((tab) => {
@@ -907,7 +1060,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                   <span className="absolute top-0.5 h-0.5 w-7 rounded-full bg-[var(--primary)]" />
                 )}
                 <User className="w-5 h-5" />
-                <span className="text-[10px] font-medium leading-tight">Profile</span>
+                <span className="text-[10px] font-medium leading-tight">More</span>
               </button>
             </div>
           ) : (
@@ -959,8 +1112,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </nav>
       </div>
 
-      {/* Mobile Floating "+ New Booking" Button (hidden on Home where hero CTA sits at top) */}
-      {!moreSheetOpen && !searchOpen && currentPrimaryNav !== 'dashboard' && (
+      {/* Mobile Floating "+ New Booking" Button (Admin & Staff only, hidden on Home) */}
+      {!isEditor && !moreSheetOpen && !searchOpen && currentPrimaryNav !== 'dashboard' && (
         <button
           type="button"
           onClick={() => openNewBookingModal()}
@@ -972,7 +1125,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </button>
       )}
 
-      {/* Mobile Bottom Sheet ("More" for Admin, "Profile" for Staff) */}
+      {/* Mobile Bottom Sheet ("More" for Admin / Staff, "Profile" for Editor) */}
       {moreSheetOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex items-end no-print">
           <div
@@ -984,7 +1137,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <div className="w-10 h-1 rounded-full bg-[var(--border)] mx-auto mb-3" />
               <div className="flex items-center justify-between">
                 <h2 className="font-heading text-xl text-[var(--fg)]">
-                  {isStaff ? 'Staff Profile' : 'More'}
+                  {isEditor ? 'Editor Profile' : isStaff ? 'Staff Menu' : 'More'}
                 </h2>
                 <button
                   type="button"
@@ -997,20 +1150,59 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             </div>
 
             <div className="p-4 space-y-3 pb-safe">
-              {isStaff ? (
+              {isEditor ? (
                 <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex items-center gap-3">
                   <div className="h-11 w-11 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] font-semibold text-sm flex items-center justify-center shrink-0">
-                    {getInitials(currentUser?.name ?? 'Staff')}
+                    {getInitials(currentUser?.name ?? 'Editor')}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold text-[var(--fg)] truncate">
                         {currentUser?.name}
                       </span>
-                      <Badge tone="primary">Staff</Badge>
+                      <Badge tone="info">Editor</Badge>
                     </div>
                     <div className="text-xs text-[var(--fg-muted)] truncate mt-0.5">
                       {currentUser?.email}
+                    </div>
+                  </div>
+                </div>
+              ) : isStaff ? (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('hospitals')}
+                    className={`w-full p-3.5 rounded-2xl border text-left flex items-center gap-3 cursor-pointer ${
+                      currentPrimaryNav === 'hospitals'
+                        ? 'bg-[var(--primary)]/12 border-[var(--primary)]/35'
+                        : 'bg-[var(--card)] border-[var(--border)]'
+                    }`}
+                  >
+                    <div className="h-10 w-10 rounded-xl bg-[var(--secondary)] text-[var(--primary)] flex items-center justify-center shrink-0">
+                      <Building2 className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-medium text-[var(--fg)]">Hospitals</div>
+                      <div className="text-xs text-[var(--fg-muted)]">
+                        View studio hospitals &amp; contacts
+                      </div>
+                    </div>
+                  </button>
+
+                  <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex items-center gap-3">
+                    <div className="h-11 w-11 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] font-semibold text-sm flex items-center justify-center shrink-0">
+                      {getInitials(currentUser?.name ?? 'Staff')}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-[var(--fg)] truncate">
+                          {currentUser?.name}
+                        </span>
+                        <Badge tone="primary">Staff</Badge>
+                      </div>
+                      <div className="text-xs text-[var(--fg-muted)] truncate mt-0.5">
+                        {currentUser?.email}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1030,8 +1222,15 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                             : 'bg-[var(--card)] border-[var(--border)]'
                         }`}
                       >
-                        <div className="h-9 w-9 rounded-xl bg-[var(--secondary)] text-[var(--primary)] flex items-center justify-center">
-                          <Icon className="w-[18px] h-[18px]" />
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="h-9 w-9 rounded-xl bg-[var(--secondary)] text-[var(--primary)] flex items-center justify-center">
+                            <Icon className="w-[18px] h-[18px]" />
+                          </div>
+                          {item.id === 'editor' && editorBadgeCount > 0 && (
+                            <Badge tone="danger" className="tabular-nums text-[10px]">
+                              {editorBadgeCount}
+                            </Badge>
+                          )}
                         </div>
                         <div>
                           <div className="text-sm font-medium text-[var(--fg)]">{item.title}</div>

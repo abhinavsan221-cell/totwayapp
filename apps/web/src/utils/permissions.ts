@@ -17,6 +17,7 @@ export type AppNavSection =
   | 'invoices'
   | 'payments'
   | 'expenses'
+  | 'editor'
   | 'whatsapp'
   | 'galleries'
   | 'team'
@@ -31,9 +32,12 @@ export interface ActorIdentity {
 export const STAFF_ALLOWED_SECTIONS: readonly AppNavSection[] = [
   'dashboard',
   'bookings',
+  'invoices',
   'hospitals',
   'whatsapp',
 ] as const;
+
+export const EDITOR_ALLOWED_SECTIONS: readonly AppNavSection[] = ['editor'] as const;
 
 export const STAFF_ALLOWED_BOOKING_STATUSES: readonly BookingStatus[] = [
   'booked',
@@ -57,6 +61,13 @@ const STAFF_EDITABLE_BOOKING_KEYS = new Set<keyof Booking>([
 export function getActorIdentity(user: SessionUser | null | undefined): ActorIdentity {
   if (!user || user.role === 'admin') {
     return { id: 'admin', name: 'Admin', role: 'admin' };
+  }
+  if (user.role === 'editor') {
+    return {
+      id: user.editorId || user.id,
+      name: user.name,
+      role: 'editor',
+    };
   }
   return {
     id: user.staffId || user.id,
@@ -88,16 +99,22 @@ export function isStaffUser(user: SessionUser | null | undefined): boolean {
   return user?.role === 'staff';
 }
 
+export function isEditorUser(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'editor';
+}
+
 export function canAccessSection(
   user: SessionUser | null | undefined,
   section: AppNavSection
 ): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
+  if (user.role === 'editor') return EDITOR_ALLOWED_SECTIONS.includes(section);
   return STAFF_ALLOWED_SECTIONS.includes(section);
 }
 
-export function getDefaultSectionForUser(_user: SessionUser | null | undefined): AppNavSection {
+export function getDefaultSectionForUser(user: SessionUser | null | undefined): AppNavSection {
+  if (user?.role === 'editor') return 'editor';
   return 'dashboard';
 }
 
@@ -107,6 +124,7 @@ export function canViewBooking(
 ): boolean {
   if (!user) return false;
   if (user.role === 'admin') return true;
+  if (user.role === 'editor') return false;
   return getBookingOwnerId(booking) === (user.staffId || user.id);
 }
 
@@ -228,4 +246,28 @@ export function canExportExcel(user: SessionUser | null | undefined): boolean {
 
 export function canManageExpenses(user: SessionUser | null | undefined): boolean {
   return user?.role === 'admin';
+}
+
+export function canAccessEditorDashboard(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin' || user?.role === 'editor';
+}
+
+export function canUpdateEditingTask(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin' || user?.role === 'editor';
+}
+
+export function canAssignEditorTask(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin';
+}
+
+export function canManageEditors(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin';
+}
+
+export function canCreateInvoice(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin' || user?.role === 'staff';
+}
+
+export function canViewNotifications(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin' || user?.role === 'editor';
 }

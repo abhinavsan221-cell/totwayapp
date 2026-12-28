@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { ArrowRight, Eye, EyeOff, Moon, RotateCcw, Shield, Sun, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Moon,
+  RotateCcw,
+  Shield,
+  Sparkles,
+  Sun,
+  Users,
+} from 'lucide-react';
 import type { UserRole } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
 import { Button, Field, Input } from '../../components/ui/Primitives';
@@ -20,6 +30,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
   const [submitting, setSubmitting] = useState(false);
 
   const activeStaffMembers = state.staff.filter((s) => s.isActive);
+  const editorMembers = state.editors ?? [];
+  const activeEditorMembers = editorMembers.filter((e) => e.isActive);
 
   const logoSrc =
     theme === 'dark'
@@ -32,11 +44,20 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
     if (nextRole === 'admin') {
       setEmail(state.settings.security.adminEmail || 'admin@totwaystudios.com');
       setPassword('totway2026');
-    } else {
+    } else if (nextRole === 'staff') {
       const defaultStaff = activeStaffMembers[0] ?? state.staff[0];
       if (defaultStaff) {
         setEmail(defaultStaff.email);
         setPassword(defaultStaff.password);
+      } else {
+        setEmail('');
+        setPassword('');
+      }
+    } else {
+      const defaultEditor = activeEditorMembers[0] ?? editorMembers[0];
+      if (defaultEditor) {
+        setEmail(defaultEditor.email);
+        setPassword(defaultEditor.password);
       } else {
         setEmail('');
         setPassword('');
@@ -96,53 +117,73 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
           </p>
         </div>
 
-        {/* Calm Sign-In Card with Admin | Staff Toggle */}
+        {/* Calm Sign-In Card with Admin | Staff | Editor Role Selector */}
         <div className="totway-card rounded-3xl p-6 sm:p-8 space-y-6">
-          {/* Role Switcher */}
+          {/* 3-Role Switcher */}
           <div
             role="tablist"
             aria-label="Sign in role"
-            className="grid grid-cols-2 p-1 rounded-full bg-[var(--secondary)] border border-[var(--border)]"
+            className="grid grid-cols-3 p-1 rounded-full bg-[var(--secondary)] border border-[var(--border)] gap-0.5"
           >
             <button
               type="button"
               role="tab"
               aria-selected={role === 'admin'}
               onClick={() => handleSelectRole('admin')}
-              className={`h-10 rounded-full text-sm font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              className={`h-10 rounded-full text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                 role === 'admin'
                   ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
                   : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
               }`}
             >
-              <Shield className="w-4 h-4 text-[var(--primary)]" />
-              Admin
+              <Shield className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--primary)] shrink-0" />
+              <span>Admin</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={role === 'staff'}
               onClick={() => handleSelectRole('staff')}
-              className={`h-10 rounded-full text-sm font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              className={`h-10 rounded-full text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                 role === 'staff'
                   ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
                   : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
               }`}
             >
-              <Users className="w-4 h-4 text-[var(--primary)]" />
-              Staff
+              <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--primary)] shrink-0" />
+              <span>Staff</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={role === 'editor'}
+              onClick={() => handleSelectRole('editor')}
+              className={`h-10 rounded-full text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                role === 'editor'
+                  ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
+                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--primary)] shrink-0" />
+              <span>Editor</span>
             </button>
           </div>
 
           <div key={`login-role-${role}`} className="space-y-5 totway-tab-enter">
             <div className="space-y-1 text-center">
               <h1 className="font-heading text-2xl text-[var(--fg)]">
-                {role === 'admin' ? 'Studio Sign In' : 'Staff Sign In'}
+                {role === 'admin'
+                  ? 'Studio Sign In'
+                  : role === 'staff'
+                    ? 'Staff Sign In'
+                    : 'Editor Sign In'}
               </h1>
               <p className="text-xs text-[var(--fg-muted)]">
                 {role === 'admin'
                   ? `Full admin workspace for ${state.settings.business.name}`
-                  : `Add bookings, hospitals & send WhatsApp for ${state.settings.business.name}`}
+                  : role === 'staff'
+                    ? `Create bookings, invoices & send WhatsApp for ${state.settings.business.name}`
+                    : `View photo editing tasks, Drive folders & 3-day deadlines for ${state.settings.business.name}`}
               </p>
             </div>
 
@@ -181,19 +222,71 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
 
             {role === 'staff' && state.staff.length === 0 && (
               <div className="px-3.5 py-2.5 rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] text-xs text-[var(--fg-muted)] text-center">
-                No staff accounts have been created yet. Ask Admin to add you in Settings → Staff.
+                No staff accounts have been created yet. Ask Admin to add you in Studio → Team.
+              </div>
+            )}
+
+            {role === 'editor' && editorMembers.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] text-[var(--fg-subtle)] text-center">
+                  Quick fill editor account
+                </div>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  {editorMembers.map((member) => {
+                    const selected =
+                      email.trim().toLowerCase() === member.email.trim().toLowerCase();
+                    return (
+                      <button
+                        key={member.id}
+                        type="button"
+                        onClick={() => {
+                          setEmail(member.email);
+                          setPassword(member.password);
+                          setError(null);
+                        }}
+                        className={`px-3 py-1 rounded-full text-xs border transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--primary)]/12 border-[var(--primary)] text-[var(--primary)] font-medium'
+                            : 'bg-[var(--secondary)]/70 border-[var(--border)] text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                        }`}
+                      >
+                        {member.name}
+                        {!member.isActive && ' (Disabled)'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {role === 'editor' && editorMembers.length === 0 && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] text-xs text-[var(--fg-muted)] text-center">
+                No editor accounts have been created yet. Ask Admin to add you in Studio → Team.
               </div>
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              <Field label={role === 'staff' ? 'Staff Email' : 'Email'} required>
+              <Field
+                label={
+                  role === 'staff'
+                    ? 'Staff Email'
+                    : role === 'editor'
+                      ? 'Editor Email'
+                      : 'Email'
+                }
+                required
+              >
                 <Input
                   type="email"
                   autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={
-                    role === 'staff' ? 'staff@totwaystudios.com' : 'admin@totwaystudios.com'
+                    role === 'staff'
+                      ? 'staff@totwaystudios.com'
+                      : role === 'editor'
+                        ? 'editor@totwaystudios.com'
+                        : 'admin@totwaystudios.com'
                   }
                   required
                 />
@@ -229,7 +322,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
 
               <div className="pt-2">
                 <Button type="submit" size="lg" loading={submitting} className="w-full">
-                  {role === 'admin' ? 'Sign In as Admin' : 'Sign In as Staff'}
+                  {role === 'admin'
+                    ? 'Sign In as Admin'
+                    : role === 'staff'
+                      ? 'Sign In as Staff'
+                      : 'Sign In as Editor'}
                   <ArrowRight className="w-4 h-4" />
                 </Button>
               </div>

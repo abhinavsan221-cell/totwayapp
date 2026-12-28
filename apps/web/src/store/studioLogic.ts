@@ -1,38 +1,50 @@
 import {
+  buildEditingTaskBundle,
   calculateBookingPricing,
   createDemoTotwayState,
+  DEFAULT_DEMO_EDITORS,
   DEFAULT_DEMO_STAFF,
   DEFAULT_EXPENSE_CATEGORIES,
   derivePaymentStatus,
+  evaluateDeliveryReminders,
   paiseToRupees,
   validateOfferForBooking,
   type AppSettings,
   type Booking,
   type BookingStatus,
   type Customer,
+  type DeliveryReminderSchedule,
   type DemoStoreState,
+  type EditingTask,
+  type EditingTaskStatus,
+  type EditorMember,
   type ExpenseCategoryItem,
   type ExpenseStatus,
   type Hospital,
   type Invoice,
+  type NotificationRecipientRole,
   type Payment,
   type PaymentMethod,
   type PaymentType,
   type SessionUser,
   type StaffMember,
   type StudioExpense,
+  type StudioNotification,
   type UserRole,
 } from '@totway/shared';
 import {
   allowedBookingPatch,
   canAddHospital,
   canAssignBooking,
+  canAssignEditorTask,
   canDelete,
   canEditBooking,
   canEditHospital,
+  canManageEditors,
   canManageExpenses,
   canRecordPaymentFor,
   canSetStatus,
+  canUpdateEditingTask,
   getActorIdentity,
   getBookingOwnerId,
 } from '../utils/permissions';
@@ -157,10 +169,67 @@ export function migrateCachedStudioState(raw: DemoStoreState): DemoStoreState {
       ? structuredClone(DEFAULT_DEMO_STAFF)
       : [];
 
+  const hasEditorsKey = Array.isArray((raw as Partial<DemoStoreState>).editors);
+  const migratedEditors: EditorMember[] = hasEditorsKey
+    ? raw.editors
+    : raw.bookings.length > 0
+      ? structuredClone(DEFAULT_DEMO_EDITORS)
+      : [];
+
+  const baseBookings = (raw.bookings ?? []).map((b) => {
+    const cId = b.createdById || 'admin';
+    const cName = b.createdByName || 'Admin';
+    return {
+      ...b,
+      createdById: cId,
+      createdByName: cName,
+      assignedToId: b.assignedToId || cId,
+      assignedToName: b.assignedToName || cName,
+    };
+  });
+
+  const baseInvoices = (raw.invoices ?? []).map((inv) => ({
+    ...inv,
+    snapshot: {
+      ...inv.snapshot,
+      businessName: replaceBrand(inv.snapshot.businessName) || 'Totway Studios',
+      businessLogoUrl: fixAssetPath(inv.snapshot.businessLogoUrl),
+      showUpiQr: false,
+      bankDetails: '',
+      paymentInstructions: inv.snapshot.paymentInstructions.includes('Scan the UPI QR')
+        ? 'Payments accepted via UPI, Cash, Bank Transfer, or Card. Kindly share your payment confirmation on WhatsApp.'
+        : inv.snapshot.paymentInstructions,
+      invoiceFooter: replaceBrand(inv.snapshot.invoiceFooter) || '',
+    },
+  }));
+
+  const defaultEditor = migratedEditors.find((e) => e.isActive) ?? migratedEditors[0] ?? null;
+  const evaluated = evaluateDeliveryReminders({
+    invoices: baseInvoices,
+    bookings: baseBookings,
+    customers: raw.customers ?? [],
+    editingTasks: Array.isArray((raw as Partial<DemoStoreState>).editingTasks)
+      ? raw.editingTasks
+      : [],
+    deliveryReminders: Array.isArray((raw as Partial<DemoStoreState>).deliveryReminders)
+      ? raw.deliveryReminders
+      : [],
+    notifications: Array.isArray((raw as Partial<DemoStoreState>).notifications)
+      ? raw.notifications
+      : [],
+    defaultEditor: defaultEditor ? { id: defaultEditor.id, name: defaultEditor.name } : null,
+    nowISO: new Date().toISOString(),
+    idFactory: makeStudioId,
+  });
+
   return {
     ...raw,
     staff: migratedStaff,
+    editors: migratedEditors,
     expenses: Array.isArray((raw as Partial<DemoStoreState>).expenses) ? raw.expenses : [],
+    editingTasks: evaluated.editingTasks,
+    deliveryReminders: evaluated.deliveryReminders,
+    notifications: evaluated.notifications,
     settings: {
       ...raw.settings,
       expenses: {
@@ -205,31 +274,8 @@ export function migrateCachedStudioState(raw: DemoStoreState): DemoStoreState {
       ...pkg,
       description: replaceBrand(pkg.description) || pkg.description,
     })),
-    bookings: (raw.bookings ?? []).map((b) => {
-      const cId = b.createdById || 'admin';
-      const cName = b.createdByName || 'Admin';
-      return {
-        ...b,
-        createdById: cId,
-        createdByName: cName,
-        assignedToId: b.assignedToId || cId,
-        assignedToName: b.assignedToName || cName,
-      };
-    }),
-    invoices: (raw.invoices ?? []).map((inv) => ({
-      ...inv,
-      snapshot: {
-        ...inv.snapshot,
-        businessName: replaceBrand(inv.snapshot.businessName) || 'Totway Studios',
-        businessLogoUrl: fixAssetPath(inv.snapshot.businessLogoUrl),
-        showUpiQr: false,
-        bankDetails: '',
-        paymentInstructions: inv.snapshot.paymentInstructions.includes('Scan the UPI QR')
-          ? 'Payments accepted via UPI, Cash, Bank Transfer, or Card. Kindly share your payment confirmation on WhatsApp.'
-          : inv.snapshot.paymentInstructions,
-        invoiceFooter: replaceBrand(inv.snapshot.invoiceFooter) || '',
-      },
-    })),
+    bookings: baseBookings,
+    invoices: baseInvoices,
     whatsappLogs: (raw.whatsappLogs ?? []).map((log) => ({
       ...log,
       messageBody: replaceBrand(log.messageBody) || log.messageBody,
@@ -240,7 +286,7 @@ export function migrateCachedStudioState(raw: DemoStoreState): DemoStoreState {
 }
 
 /**
- * Pure authentication helper supporting both Admin and active Staff logins.
+ * Pure authentication helper supporting Admin, active Staff, and active Editor logins.
  */
 export function authenticateUser(
   state: DemoStoreState,
@@ -255,7 +301,7 @@ export function authenticateUser(
   if (!cleanEmail || !cleanPass) {
     return {
       ok: false,
-      error: `Please enter both ${role === 'staff' ? 'staff' : 'admin'} email and password.`,
+      error: `Please enter both ${role} email and password.`,
     };
   }
 
@@ -281,6 +327,34 @@ export function authenticateUser(
         email: member.email,
         name: member.name,
         role: 'staff',
+        lastLoginAt: now,
+      },
+    };
+  }
+
+  if (role === 'editor') {
+    const editorList = state.editors ?? [];
+    const member = editorList.find((e) => e.email.trim().toLowerCase() === cleanEmail);
+    if (!member) {
+      return { ok: false, error: 'Invalid editor email or password.' };
+    }
+    if (!member.isActive) {
+      return {
+        ok: false,
+        error: 'This editor account has been disabled by Admin. Please contact your studio admin.',
+      };
+    }
+    if (member.password !== cleanPass) {
+      return { ok: false, error: 'Invalid editor email or password.' };
+    }
+    return {
+      ok: true,
+      user: {
+        id: member.id,
+        editorId: member.id,
+        email: member.email,
+        name: member.name,
+        role: 'editor',
         lastLoginAt: now,
       },
     };
@@ -678,6 +752,29 @@ export function applyCreateBooking(
         ]
       : [];
 
+  // Automatically create 1:1 EditingTask + 3-Day DeliveryReminder + Day 0 Editor Notification
+  const existingTasks = state.editingTasks ?? [];
+  const existingReminders = state.deliveryReminders ?? [];
+  const existingNotifications = state.notifications ?? [];
+  const defaultEditor = (state.editors ?? []).find((e) => e.isActive) ?? (state.editors ?? [])[0];
+  const alreadyHasTask = existingTasks.some((t) => t.invoiceId === invoice.id);
+  const editBundle = alreadyHasTask
+    ? null
+    : buildEditingTaskBundle({
+        invoice,
+        booking,
+        customer,
+        assignedEditorId: defaultEditor?.id,
+        assignedEditorName: defaultEditor?.name,
+        nowISO: now,
+        idFactory,
+      });
+
+  const existingNotifKeys = new Set(existingNotifications.map((n) => n.dedupeKey));
+  const freshNotifs = (editBundle?.notifications ?? []).filter(
+    (n) => !existingNotifKeys.has(n.dedupeKey)
+  );
+
   const nextState: DemoStoreState = {
     ...state,
     hospitals: createdHospital ? [createdHospital, ...state.hospitals] : state.hospitals,
@@ -702,6 +799,11 @@ export function applyCreateBooking(
     bookings: [booking, ...state.bookings],
     invoices: [invoice, ...state.invoices],
     payments: [...newPayments, ...state.payments],
+    editingTasks: editBundle ? [editBundle.task, ...existingTasks] : existingTasks,
+    deliveryReminders: editBundle
+      ? [editBundle.reminder, ...existingReminders]
+      : existingReminders,
+    notifications: [...freshNotifs, ...existingNotifications],
     settings: {
       ...state.settings,
       booking: {
@@ -773,10 +875,53 @@ export function applyUpdateBooking(
       })
     : state.invoices;
 
+  const nextEditingTasks = (state.editingTasks ?? []).map((t) => {
+    if (t.bookingId !== bookingId) return t;
+    const isNowDelivered =
+      safePatch.status === 'delivered' || safePatch.status === 'completed';
+    return {
+      ...t,
+      shootDate: safePatch.shootDate !== undefined ? safePatch.shootDate : t.shootDate,
+      shootTime: safePatch.shootTime !== undefined ? safePatch.shootTime : t.shootTime,
+      roomNumber:
+        'roomNumber' in safePatch ? safePatch.roomNumber?.trim() || undefined : t.roomNumber,
+      driveFolderUrl:
+        'driveFolderUrl' in safePatch
+          ? safePatch.driveFolderUrl?.trim() || ''
+          : t.driveFolderUrl,
+      status: isNowDelivered ? ('delivered' as const) : t.status,
+      deliveredAt: isNowDelivered ? t.deliveredAt || now : t.deliveredAt,
+      completedAt: isNowDelivered ? t.completedAt || now : t.completedAt,
+      updatedAt: now,
+    };
+  });
+
+  const nextReminders =
+    safePatch.status === 'delivered' ||
+    safePatch.status === 'completed' ||
+    safePatch.status === 'cancelled'
+      ? (state.deliveryReminders ?? []).map((r) =>
+          r.bookingId === bookingId && !r.stopped
+            ? {
+                ...r,
+                stopped: true,
+                stoppedAt: now,
+                stopReason:
+                  safePatch.status === 'cancelled'
+                    ? ('cancelled' as const)
+                    : ('delivered' as const),
+                updatedAt: now,
+              }
+            : r
+        )
+      : state.deliveryReminders ?? [];
+
   return {
     ...state,
     bookings: nextBookings,
     invoices: nextInvoices,
+    editingTasks: nextEditingTasks,
+    deliveryReminders: nextReminders,
   };
 }
 
@@ -1064,6 +1209,24 @@ export function applyReviseNewBooking(
           return o;
         });
 
+  // Keep the linked 1:1 EditingTask synchronized in place (never create a duplicate)
+  const nextEditingTasks = (state.editingTasks ?? []).map((t) =>
+    t.bookingId === bookingId
+      ? {
+          ...t,
+          customerId: customer!.id,
+          customerName: customer!.name,
+          customerPhone: customer!.whatsappNumber,
+          packageName: pkg.name,
+          shootDate: updatedBooking.shootDate,
+          shootTime: updatedBooking.shootTime,
+          roomNumber: updatedBooking.roomNumber,
+          driveFolderUrl: updatedBooking.driveFolderUrl || customer!.driveFolderUrl || '',
+          updatedAt: now,
+        }
+      : t
+  );
+
   const nextState: DemoStoreState = {
     ...state,
     hospitals: createdHospital ? [createdHospital, ...state.hospitals] : state.hospitals,
@@ -1072,6 +1235,7 @@ export function applyReviseNewBooking(
     bookings: state.bookings.map((b) => (b.id === bookingId ? updatedBooking : b)),
     invoices: state.invoices.map((inv) => (inv.id === updatedInvoice.id ? updatedInvoice : inv)),
     payments: [...replacementPayments, ...otherPayments],
+    editingTasks: nextEditingTasks,
   };
 
   return { state: nextState, booking: updatedBooking, invoice: updatedInvoice };
@@ -1178,11 +1342,42 @@ export function applyUpdateBookingStatus(
   if (actorUser && (!canEditBooking(actorUser, existing) || !canSetStatus(actorUser, status))) {
     return state;
   }
+
+  const isDelivered = status === 'delivered' || status === 'completed';
+  const isCancelled = status === 'cancelled';
+
   return {
     ...state,
     bookings: state.bookings.map((b) =>
       b.id === bookingId ? { ...b, status, updatedAt: now } : b
     ),
+    editingTasks: isDelivered
+      ? (state.editingTasks ?? []).map((t) =>
+          t.bookingId === bookingId
+            ? {
+                ...t,
+                status: 'delivered' as const,
+                completedAt: t.completedAt || now,
+                deliveredAt: t.deliveredAt || now,
+                updatedAt: now,
+              }
+            : t
+        )
+      : state.editingTasks ?? [],
+    deliveryReminders:
+      isDelivered || isCancelled
+        ? (state.deliveryReminders ?? []).map((r) =>
+            r.bookingId === bookingId && !r.stopped
+              ? {
+                  ...r,
+                  stopped: true,
+                  stoppedAt: now,
+                  stopReason: isCancelled ? ('cancelled' as const) : ('delivered' as const),
+                  updatedAt: now,
+                }
+              : r
+          )
+        : state.deliveryReminders ?? [],
   };
 }
 
@@ -2066,6 +2261,358 @@ export function computeCustomerSummary(
     shootsCount: activeBookings.length,
     pendingBalancePaise,
     primaryHospital,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Editor Account Management (Admin-Only)                                      */
+/* -------------------------------------------------------------------------- */
+
+export function applyUpsertEditor(
+  state: DemoStoreState,
+  input: {
+    id?: string;
+    name: string;
+    email: string;
+    password?: string;
+    isActive?: boolean;
+  },
+  now: string = new Date().toISOString(),
+  idFactory: (prefix: string) => string = makeStudioId,
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; editor: EditorMember | null; isNew: boolean; error?: string } {
+  if (actorUser && !canManageEditors(actorUser)) {
+    return { state, editor: null, isNew: false, error: 'Only Admin can manage editor accounts.' };
+  }
+
+  const cleanName = input.name.trim();
+  const cleanEmail = input.email.trim().toLowerCase();
+  const editors = state.editors ?? [];
+
+  if (!cleanName) {
+    return { state, editor: null, isNew: false, error: 'Please enter the editor name.' };
+  }
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { state, editor: null, isNew: false, error: 'Please enter a valid email address.' };
+  }
+
+  const duplicate = editors.find(
+    (e) => e.email.trim().toLowerCase() === cleanEmail && e.id !== input.id
+  );
+  if (duplicate) {
+    return {
+      state,
+      editor: null,
+      isNew: false,
+      error: 'An editor account with this email already exists.',
+    };
+  }
+
+  if (input.id) {
+    const existing = editors.find((e) => e.id === input.id);
+    if (!existing) {
+      return { state, editor: null, isNew: false, error: 'Editor account not found.' };
+    }
+    const nextPassword =
+      input.password && input.password.trim().length > 0
+        ? input.password.trim()
+        : existing.password;
+    if (nextPassword.length < 6) {
+      return {
+        state,
+        editor: null,
+        isNew: false,
+        error: 'Password must be at least 6 characters.',
+      };
+    }
+    const saved: EditorMember = {
+      ...existing,
+      name: cleanName,
+      email: cleanEmail,
+      password: nextPassword,
+      isActive: input.isActive ?? existing.isActive,
+    };
+    const nameChanged = saved.name !== existing.name;
+    return {
+      editor: saved,
+      isNew: false,
+      state: {
+        ...state,
+        editors: editors.map((e) => (e.id === saved.id ? saved : e)),
+        editingTasks: nameChanged
+          ? (state.editingTasks ?? []).map((t) =>
+              t.assignedEditorId === saved.id ? { ...t, assignedEditorName: saved.name } : t
+            )
+          : state.editingTasks ?? [],
+      },
+    };
+  }
+
+  const cleanPass = (input.password || '').trim();
+  if (cleanPass.length < 6) {
+    return {
+      state,
+      editor: null,
+      isNew: false,
+      error: 'Please set a password of at least 6 characters.',
+    };
+  }
+
+  const saved: EditorMember = {
+    id: idFactory('editor'),
+    name: cleanName,
+    email: cleanEmail,
+    password: cleanPass,
+    isActive: input.isActive ?? true,
+    createdAt: now,
+  };
+  return {
+    editor: saved,
+    isNew: true,
+    state: {
+      ...state,
+      editors: [...editors, saved],
+    },
+  };
+}
+
+export function applyToggleEditorActive(
+  state: DemoStoreState,
+  editorId: string,
+  actorUser?: SessionUser | null
+): DemoStoreState {
+  if (actorUser && !canManageEditors(actorUser)) return state;
+  return {
+    ...state,
+    editors: (state.editors ?? []).map((e) =>
+      e.id === editorId ? { ...e, isActive: !e.isActive } : e
+    ),
+  };
+}
+
+export function applyResetEditorPassword(
+  state: DemoStoreState,
+  editorId: string,
+  newPassword: string,
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; ok: boolean; error?: string } {
+  if (actorUser && !canManageEditors(actorUser)) {
+    return { state, ok: false, error: 'Only Admin can reset editor passwords.' };
+  }
+  const clean = newPassword.trim();
+  if (clean.length < 6) {
+    return { state, ok: false, error: 'Password must be at least 6 characters.' };
+  }
+  return {
+    ok: true,
+    state: {
+      ...state,
+      editors: (state.editors ?? []).map((e) =>
+        e.id === editorId ? { ...e, password: clean } : e
+      ),
+    },
+  };
+}
+
+export function applyDeleteEditor(
+  state: DemoStoreState,
+  editorId: string,
+  actorUser?: SessionUser | null
+): DemoStoreState {
+  if (actorUser && !canManageEditors(actorUser)) return state;
+  return {
+    ...state,
+    editors: (state.editors ?? []).filter((e) => e.id !== editorId),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Editor Tasks & Automatic 3-Day Delivery Reminders                           */
+/* -------------------------------------------------------------------------- */
+
+export function applyRunDeliveryReminders(
+  state: DemoStoreState,
+  nowISO: string = new Date().toISOString(),
+  idFactory: (prefix: string) => string = makeStudioId
+): { state: DemoStoreState; changed: boolean; newNotifications: StudioNotification[] } {
+  const defaultEditor =
+    (state.editors ?? []).find((e) => e.isActive) ?? (state.editors ?? [])[0] ?? null;
+
+  const result = evaluateDeliveryReminders({
+    invoices: state.invoices,
+    bookings: state.bookings,
+    customers: state.customers,
+    editingTasks: state.editingTasks ?? [],
+    deliveryReminders: state.deliveryReminders ?? [],
+    notifications: state.notifications ?? [],
+    defaultEditor: defaultEditor ? { id: defaultEditor.id, name: defaultEditor.name } : null,
+    nowISO,
+    idFactory,
+  });
+
+  if (!result.changed) {
+    return { state, changed: false, newNotifications: [] };
+  }
+
+  return {
+    changed: true,
+    newNotifications: result.newNotifications,
+    state: {
+      ...state,
+      editingTasks: result.editingTasks,
+      deliveryReminders: result.deliveryReminders,
+      notifications: result.notifications,
+    },
+  };
+}
+
+export interface UpdateEditingTaskInput {
+  status?: EditingTaskStatus;
+  driveFolderUrl?: string;
+  editedDriveFolderUrl?: string;
+  editedPhotosNote?: string;
+  assignedEditorId?: string;
+}
+
+/**
+ * Updates an editing task (Admin or Editor only).
+ * - Marking 'completed' records edited photo upload & completion timestamps.
+ * - Marking 'delivered' stops all future 3-day reminders immediately and syncs booking status to 'delivered'.
+ * - Only Admin can reassign assignedEditorId.
+ */
+export function applyUpdateEditingTaskProgress(
+  state: DemoStoreState,
+  taskId: string,
+  input: UpdateEditingTaskInput,
+  nowISO: string = new Date().toISOString(),
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; task: EditingTask | null; error?: string } {
+  if (actorUser && !canUpdateEditingTask(actorUser)) {
+    return { state, task: null, error: 'Only Admin or Editor can update editing tasks.' };
+  }
+
+  const tasks = state.editingTasks ?? [];
+  const existing = tasks.find((t) => t.id === taskId);
+  if (!existing) {
+    return { state, task: null, error: 'Editing task not found.' };
+  }
+
+  let assignedEditorId = existing.assignedEditorId;
+  let assignedEditorName = existing.assignedEditorName;
+  if (input.assignedEditorId !== undefined && (!actorUser || canAssignEditorTask(actorUser))) {
+    if (!input.assignedEditorId) {
+      assignedEditorId = undefined;
+      assignedEditorName = undefined;
+    } else {
+      const editor = (state.editors ?? []).find((e) => e.id === input.assignedEditorId);
+      if (editor) {
+        assignedEditorId = editor.id;
+        assignedEditorName = editor.name;
+      }
+    }
+  }
+
+  const nextStatus: EditingTaskStatus = input.status ?? existing.status;
+  const isCompleted = nextStatus === 'completed';
+  const isDelivered = nextStatus === 'delivered';
+  const nextDriveUrl =
+    input.driveFolderUrl !== undefined ? input.driveFolderUrl.trim() : existing.driveFolderUrl;
+  const nextEditedDriveUrl =
+    input.editedDriveFolderUrl !== undefined
+      ? input.editedDriveFolderUrl.trim()
+      : existing.editedDriveFolderUrl;
+  const nextEditedNote =
+    input.editedPhotosNote !== undefined
+      ? input.editedPhotosNote.trim()
+      : existing.editedPhotosNote;
+
+  const updatedTask: EditingTask = {
+    ...existing,
+    status: nextStatus,
+    driveFolderUrl: nextDriveUrl,
+    editedDriveFolderUrl: nextEditedDriveUrl || undefined,
+    editedPhotosNote: nextEditedNote || undefined,
+    editedPhotosUploadedAt:
+      isCompleted || isDelivered || nextEditedDriveUrl
+        ? existing.editedPhotosUploadedAt || nowISO
+        : existing.editedPhotosUploadedAt,
+    completedAt:
+      isCompleted || isDelivered ? existing.completedAt || nowISO : existing.completedAt,
+    deliveredAt: isDelivered ? existing.deliveredAt || nowISO : existing.deliveredAt,
+    assignedEditorId,
+    assignedEditorName,
+    updatedAt: nowISO,
+  };
+
+  // Stop all future 3-day reminders permanently once photos are delivered
+  const nextReminders: DeliveryReminderSchedule[] = isDelivered
+    ? (state.deliveryReminders ?? []).map((r) =>
+        r.invoiceId === existing.invoiceId && !r.stopped
+          ? {
+              ...r,
+              stopped: true,
+              stoppedAt: nowISO,
+              stopReason: 'delivered' as const,
+              updatedAt: nowISO,
+            }
+          : r
+      )
+    : state.deliveryReminders ?? [];
+
+  // Sync Drive link & booking progression cleanly
+  const nextBookings = state.bookings.map((b) => {
+    if (b.id !== existing.bookingId) return b;
+    let nextBookingStatus = b.status;
+    if (isDelivered && b.status !== 'completed' && b.status !== 'cancelled') {
+      nextBookingStatus = 'delivered';
+    } else if (
+      nextStatus === 'in_progress' &&
+      (b.status === 'booked' || b.status === 'shoot_done')
+    ) {
+      nextBookingStatus = 'editing';
+    }
+    return {
+      ...b,
+      status: nextBookingStatus,
+      driveFolderUrl:
+        input.driveFolderUrl !== undefined ? nextDriveUrl : b.driveFolderUrl,
+      updatedAt: nowISO,
+    };
+  });
+
+  const nextCustomers =
+    input.driveFolderUrl !== undefined
+      ? state.customers.map((c) =>
+          c.id === existing.customerId
+            ? { ...c, driveFolderUrl: nextDriveUrl, updatedAt: nowISO }
+            : c
+        )
+      : state.customers;
+
+  return {
+    task: updatedTask,
+    state: {
+      ...state,
+      editingTasks: tasks.map((t) => (t.id === updatedTask.id ? updatedTask : t)),
+      deliveryReminders: nextReminders,
+      bookings: nextBookings,
+      customers: nextCustomers,
+    },
+  };
+}
+
+export function applyMarkNotificationsRead(
+  state: DemoStoreState,
+  recipientRole: NotificationRecipientRole,
+  notificationId?: string
+): DemoStoreState {
+  return {
+    ...state,
+    notifications: (state.notifications ?? []).map((n) => {
+      if (n.recipientRole !== recipientRole) return n;
+      if (notificationId && n.id !== notificationId) return n;
+      return n.isRead ? n : { ...n, isRead: true };
+    }),
   };
 }
 

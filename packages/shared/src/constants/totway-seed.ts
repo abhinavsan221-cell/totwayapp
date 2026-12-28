@@ -2,6 +2,9 @@ import type {
   AppSettings,
   Booking,
   Customer,
+  DeliveryReminderSchedule,
+  EditingTask,
+  EditorMember,
   ExpenseCategoryItem,
   Hospital,
   Invoice,
@@ -9,11 +12,13 @@ import type {
   Payment,
   StaffMember,
   StudioExpense,
+  StudioNotification,
   StudioPackage,
   WhatsAppLog,
   WhatsAppTemplate,
 } from '../types/index.js';
 import { calculateBookingPricing } from '../pricing/calculator.js';
+import { evaluateDeliveryReminders } from '../editing/reminderEngine.js';
 
 export const DEFAULT_EXPENSE_CATEGORIES: ExpenseCategoryItem[] = [
   { id: 'staff_salaries', label: 'Staff Salaries', isBuiltIn: true },
@@ -382,9 +387,29 @@ export const DEFAULT_DEMO_STAFF: StaffMember[] = [
   },
 ];
 
+export const DEFAULT_DEMO_EDITORS: EditorMember[] = [
+  {
+    id: 'editor-arjun',
+    name: 'Arjun Verma',
+    email: 'arjun@totwaystudios.com',
+    password: 'arjun2026',
+    isActive: true,
+    createdAt: '2026-06-20T09:00:00Z',
+  },
+  {
+    id: 'editor-meera',
+    name: 'Meera Krishnan',
+    email: 'meera@totwaystudios.com',
+    password: 'meera2026',
+    isActive: true,
+    createdAt: '2026-08-10T09:00:00Z',
+  },
+];
+
 export interface DemoStoreState {
   settings: AppSettings;
   staff: StaffMember[];
+  editors: EditorMember[];
   hospitals: Hospital[];
   customers: Customer[];
   packages: StudioPackage[];
@@ -393,6 +418,9 @@ export interface DemoStoreState {
   invoices: Invoice[];
   payments: Payment[];
   expenses: StudioExpense[];
+  editingTasks: EditingTask[];
+  deliveryReminders: DeliveryReminderSchedule[];
+  notifications: StudioNotification[];
   templates: WhatsAppTemplate[];
   whatsappLogs: WhatsAppLog[];
 }
@@ -569,6 +597,7 @@ export function createCleanTotwayState(): DemoStoreState {
   return {
     settings: structuredClone(DEFAULT_TOTWAY_SETTINGS),
     staff: [],
+    editors: [],
     hospitals: [],
     customers: [],
     packages: structuredClone(DEFAULT_TOTWAY_PACKAGES),
@@ -577,6 +606,9 @@ export function createCleanTotwayState(): DemoStoreState {
     invoices: [],
     payments: [],
     expenses: [],
+    editingTasks: [],
+    deliveryReminders: [],
+    notifications: [],
     templates: structuredClone(DEFAULT_WHATSAPP_TEMPLATES),
     whatsappLogs: [],
   };
@@ -584,8 +616,10 @@ export function createCleanTotwayState(): DemoStoreState {
 
 export function createDemoTotwayState(): DemoStoreState {
   const staff = structuredClone(DEFAULT_DEMO_STAFF);
+  const editors = structuredClone(DEFAULT_DEMO_EDITORS);
   const priya = staff[0]!;
   const karthik = staff[1]!;
+  const arjun = editors[0]!;
 
   const hospitals: Hospital[] = [
     {
@@ -838,7 +872,7 @@ export function createDemoTotwayState(): DemoStoreState {
       notes: 'Follow-up homecoming portraits for extended family.',
       createdById: priya.id,
       createdByName: priya.name,
-      createdAt: getRelativeDate(-1) + 'T14:45:00Z',
+      createdAt: getRelativeDate(0) + 'T09:15:00Z',
     }),
     // Completed last month (Arun - Bump to Baby Combo - Fully Paid)
     makeSeedBooking({
@@ -1188,9 +1222,32 @@ export function createDemoTotwayState(): DemoStoreState {
   settings.invoice.nextSequenceNumber = 1008;
   settings.booking.nextBookingSequence = 108;
 
+  // Automatically generate 1:1 Editing Tasks & 3-Day Delivery Reminders for all demo invoices
+  let seedSeq = 1;
+  const seedIdFactory = (prefix: string) => `${prefix}-seed-${seedSeq++}`;
+  const evaluated = evaluateDeliveryReminders({
+    invoices,
+    bookings,
+    customers,
+    editingTasks: [],
+    deliveryReminders: [],
+    notifications: [],
+    defaultEditor: { id: arjun.id, name: arjun.name },
+    nowISO: new Date().toISOString(),
+    idFactory: seedIdFactory,
+  });
+
+  // Set BK101 (2 days old) to in_progress to showcase active editing work
+  const seededTasks = evaluated.editingTasks.map((t) =>
+    t.bookingId === 'bk-101' && t.status === 'pending'
+      ? { ...t, status: 'in_progress' as const }
+      : t
+  );
+
   return {
     settings,
     staff,
+    editors,
     hospitals,
     customers,
     packages: structuredClone(DEFAULT_TOTWAY_PACKAGES),
@@ -1199,6 +1256,9 @@ export function createDemoTotwayState(): DemoStoreState {
     invoices,
     payments,
     expenses,
+    editingTasks: seededTasks,
+    deliveryReminders: evaluated.deliveryReminders,
+    notifications: evaluated.notifications,
     templates: structuredClone(DEFAULT_WHATSAPP_TEMPLATES),
     whatsappLogs,
   };

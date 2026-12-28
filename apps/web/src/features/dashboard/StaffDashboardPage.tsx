@@ -254,8 +254,8 @@ export const StaffDashboardPage: React.FC = () => {
           className="p-4 sm:p-5 rounded-2xl bg-[var(--primary)] text-[var(--primary-fg)] hover:bg-[var(--primary-hover)] active:scale-[0.99] text-left flex items-center justify-between gap-3 shadow-sm transition-all cursor-pointer"
         >
           <div className="space-y-0.5">
-            <div className="text-sm sm:text-base font-semibold">New Booking</div>
-            <div className="text-xs opacity-85">Schedule shoot &amp; create invoice</div>
+            <div className="text-sm sm:text-base font-semibold">New Booking &amp; Invoice</div>
+            <div className="text-xs opacity-85">Create invoice &amp; auto-notify Editor</div>
           </div>
           <span className="h-10 w-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
             <Plus className="w-5 h-5 stroke-[2.25]" />

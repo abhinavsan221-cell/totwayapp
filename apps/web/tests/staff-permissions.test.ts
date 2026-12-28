@@ -84,7 +84,7 @@ const KARTHIK_USER: SessionUser = {
 };
 
 describe('permissions.ts — Single Source of Truth RBAC', () => {
-  it('restricts Staff navigation strictly to Staff Home (dashboard), bookings, hospitals, and whatsapp while Admin accesses all sections', () => {
+  it('restricts Staff navigation strictly to Staff Home (dashboard), bookings, invoices, hospitals, and whatsapp while Admin accesses all sections', () => {
     const allSections: AppNavSection[] = [
       'dashboard',
       'bookings',
@@ -95,6 +95,7 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
       'invoices',
       'payments',
       'expenses',
+      'editor',
       'whatsapp',
       'galleries',
       'team',
@@ -107,7 +108,13 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
       expect(canAccessSection(null, sec)).toBe(false);
     }
 
-    expect(STAFF_ALLOWED_SECTIONS).toEqual(['dashboard', 'bookings', 'hospitals', 'whatsapp']);
+    expect(STAFF_ALLOWED_SECTIONS).toEqual([
+      'dashboard',
+      'bookings',
+      'invoices',
+      'hospitals',
+      'whatsapp',
+    ]);
     expect(getDefaultSectionForUser(ADMIN_USER)).toBe('dashboard');
     expect(getDefaultSectionForUser(PRIYA_USER)).toBe('dashboard');
   });

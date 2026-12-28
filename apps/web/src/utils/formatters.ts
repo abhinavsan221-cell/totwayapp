@@ -1,4 +1,10 @@
-import type { BookingStatus, PaymentMethod, PaymentStatus } from '@totway/shared';
+import type {
+  BookingStatus,
+  EditingTaskStatus,
+  PaymentMethod,
+  PaymentStatus,
+  ReminderStage,
+} from '@totway/shared';
 
 export function formatDateDisplay(isoDate: string): string {
   if (!isoDate) return '—';
@@ -60,6 +66,25 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cash: 'Cash',
   bank_transfer: 'Bank Transfer',
   card: 'Card',
+};
+
+export const EDITING_STATUS_META: Record<
+  EditingTaskStatus,
+  { label: string; tone: 'neutral' | 'primary' | 'info' | 'warning' | 'success' | 'danger' }
+> = {
+  pending: { label: 'Pending', tone: 'warning' },
+  in_progress: { label: 'In Progress', tone: 'info' },
+  completed: { label: 'Editing Done', tone: 'primary' },
+  delivered: { label: 'Delivered', tone: 'success' },
+  overdue: { label: 'Overdue', tone: 'danger' },
+};
+
+export const REMINDER_STAGE_LABELS: Record<ReminderStage, string> = {
+  day_0: 'Day 0 · Sent to Editor',
+  day_1: 'Day 1 · Pending Reminder',
+  day_2: 'Day 2 · Urgent Reminder',
+  day_3: 'Day 3 · Delivery Deadline',
+  overdue: 'Overdue · Admin Alerted',
 };
 
 export function getInitials(name: string): string {

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
@@ -9,6 +10,7 @@ import {
   IndianRupee,
   MessageCircle,
   Plus,
+  Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import {
@@ -20,7 +22,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { formatINR, type Customer } from '@totway/shared';
+import { formatINR, getDeadlineCountdownMeta, type Customer } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
 import { computeMonthlyRevenueSeries, type MonthlyChartPoint } from '../../store/studioLogic';
 import { Button, Card, PageHeader } from '../../components/ui/Primitives';
@@ -94,6 +96,21 @@ export const DashboardPage: React.FC = () => {
       .reduce((sum, e) => sum + e.amountPaise, 0);
     const netProfitPaise = totalRevenuePaise - totalPaidExpensesPaise;
 
+    const nowISO = new Date().toISOString();
+    const editingTasks = (state.editingTasks ?? []).filter((t) => {
+      const bk = state.bookings.find((b) => b.id === t.bookingId);
+      return bk?.status !== 'cancelled' && t.status !== 'delivered';
+    });
+    const overdueEditingCount = editingTasks.filter((t) => t.status === 'overdue').length;
+    const dueTodayEditingCount = editingTasks.filter(
+      (t) =>
+        t.status !== 'overdue' &&
+        getDeadlineCountdownMeta(t.deliveryDeadline, nowISO, t.status).label.startsWith('Due today')
+    ).length;
+    const unreadAdminAlerts = (state.notifications ?? []).filter(
+      (n) => n.recipientRole === 'admin' && !n.isRead
+    ).length;
+
     return {
       todayCount,
       upcomingCount,
@@ -102,8 +119,12 @@ export const DashboardPage: React.FC = () => {
       pendingBookingsCount,
       totalPaidExpensesPaise,
       netProfitPaise,
+      activeEditingCount: editingTasks.length,
+      overdueEditingCount,
+      dueTodayEditingCount,
+      unreadAdminAlerts,
     };
-  }, [state.bookings, state.expenses, todayISO]);
+  }, [state.bookings, state.expenses, state.editingTasks, state.notifications, todayISO]);
 
   const monthlyChartData = useMemo<MonthlyChartPoint[]>(
     () => computeMonthlyRevenueSeries(state.bookings, state.expenses ?? []),
@@ -248,6 +269,56 @@ export const DashboardPage: React.FC = () => {
           </p>
         </Card>
       </section>
+
+      {/* Calm Photo Delivery & Editor Reminder Strip */}
+      {(metrics.overdueEditingCount > 0 ||
+        metrics.dueTodayEditingCount > 0 ||
+        metrics.unreadAdminAlerts > 0 ||
+        metrics.activeEditingCount > 0) && (
+        <Card
+          onClick={() => setActiveNav('editor')}
+          className={`p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            metrics.overdueEditingCount > 0
+              ? 'border-[var(--danger)]/40 bg-[var(--danger-bg)]/45'
+              : metrics.dueTodayEditingCount > 0
+                ? 'border-[var(--warning)]/40 bg-[var(--warning-bg)]/45'
+                : ''
+          }`}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${
+                metrics.overdueEditingCount > 0
+                  ? 'bg-[var(--danger)]/15 text-[var(--danger)]'
+                  : 'bg-[var(--primary)]/12 text-[var(--primary)]'
+              }`}
+            >
+              {metrics.overdueEditingCount > 0 ? (
+                <AlertTriangle className="w-5 h-5" />
+              ) : (
+                <Sparkles className="w-5 h-5" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-[var(--fg)]">
+                {metrics.overdueEditingCount > 0
+                  ? `${metrics.overdueEditingCount} Photo Delivery Task${metrics.overdueEditingCount === 1 ? '' : 's'} Overdue`
+                  : metrics.dueTodayEditingCount > 0
+                    ? `${metrics.dueTodayEditingCount} Photo Delivery Due Today (Day 3)`
+                    : `${metrics.activeEditingCount} Photo Editing Task${metrics.activeEditingCount === 1 ? '' : 's'} in Queue`}
+              </div>
+              <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+                Monitor Editor progress, Google Drive uploads, and automatic 3-day delivery reminders.
+              </p>
+            </div>
+          </div>
+
+          <Button variant="outline" size="sm" className="shrink-0 self-start sm:self-center">
+            Open Editor Tab
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </Button>
+        </Card>
+      )}
 
       {/* Action-First Row: Today & Upcoming Shoots + Needs Payment */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

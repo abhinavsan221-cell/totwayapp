@@ -33,7 +33,18 @@ export type WhatsAppEventKey =
   | 'gallery_ready'
   | 'payment_reminder';
 
-export type UserRole = 'admin' | 'staff';
+export type UserRole = 'admin' | 'staff' | 'editor';
+
+export type EditingTaskStatus =
+  | 'pending'
+  | 'in_progress'
+  | 'completed'
+  | 'delivered'
+  | 'overdue';
+
+export type ReminderStage = 'day_0' | 'day_1' | 'day_2' | 'day_3' | 'overdue';
+
+export type NotificationRecipientRole = 'editor' | 'admin';
 
 export type ExpenseStatus = 'paid' | 'pending';
 
@@ -72,6 +83,7 @@ export interface AdminUser {
   name: string;
   role: UserRole;
   staffId?: string;
+  editorId?: string;
   lastLoginAt: string;
 }
 
@@ -84,6 +96,83 @@ export interface StaffMember {
   /** Plain text in local frontend demo only; Phase 3 backend uses PBKDF2-SHA256 hashing. */
   password: string;
   isActive: boolean;
+  createdAt: string;
+}
+
+export interface EditorMember {
+  id: string;
+  name: string;
+  email: string;
+  /** Plain text in local frontend demo only; Phase 3 backend uses PBKDF2-SHA256 hashing. */
+  password: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface EditingTask {
+  id: string;
+  /** Unique 1:1 link to invoice — guarantees every invoice creates exactly one editing task. */
+  invoiceId: string;
+  bookingId: string;
+  customerId: string;
+  invoiceNumber: string;
+  invoiceCreatedAt: string;
+  customerName: string;
+  customerPhone: string;
+  packageName: string;
+  shootDate: string; // YYYY-MM-DD
+  shootTime: string;
+  roomNumber?: string;
+  /** Customer's Google Drive folder link (source shoot photos). */
+  driveFolderUrl?: string;
+  /** Optional completed/edited Drive folder link uploaded by Editor. */
+  editedDriveFolderUrl?: string;
+  editedPhotosNote?: string;
+  editedPhotosUploadedAt?: string;
+  /** Expected 3-day delivery deadline date (YYYY-MM-DD). */
+  deliveryDeadline: string;
+  status: EditingTaskStatus;
+  assignedEditorId?: string;
+  assignedEditorName?: string;
+  completedAt?: string;
+  deliveredAt?: string;
+  createdById: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeliveryReminderSchedule {
+  id: string;
+  taskId: string;
+  invoiceId: string;
+  bookingId: string;
+  invoiceCreatedAt: string;
+  deliveryDeadline: string; // YYYY-MM-DD
+  firedStages: ReminderStage[];
+  stopped: boolean;
+  stoppedAt?: string;
+  stopReason?: 'delivered' | 'cancelled';
+  lastEvaluatedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudioNotification {
+  id: string;
+  /** Unique idempotency key `${invoiceId}:${stage}:${recipientRole}` preventing duplicates. */
+  dedupeKey: string;
+  taskId: string;
+  invoiceId: string;
+  bookingId: string;
+  invoiceNumber: string;
+  customerName: string;
+  stage: ReminderStage;
+  recipientRole: NotificationRecipientRole;
+  title: string;
+  message: string;
+  deliveryDeadline: string;
+  isRead: boolean;
   createdAt: string;
 }
 

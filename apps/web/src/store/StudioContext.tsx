@@ -12,10 +12,13 @@ import {
   type BookingStatus,
   type Customer,
   type DemoStoreState,
+  type EditingTask,
+  type EditorMember,
   type ExpenseCategoryItem,
   type ExpenseStatus,
   type Hospital,
   type Invoice,
+  type NotificationRecipientRole,
   type Offer,
   type Payment,
   type PaymentMethod,
@@ -37,12 +40,14 @@ import {
   canAssignBooking,
   canDelete,
   canEditBooking,
+  canManageEditors,
   canManageExpenses,
   canManageStaff,
   canManageWhatsAppConnection,
   canRecordPaymentFor,
   canSendWhatsAppFor,
   canSetStatus,
+  canUpdateEditingTask,
   canViewBooking,
   getActorIdentity,
   getDefaultSectionForUser,
@@ -53,21 +58,28 @@ import {
   applyAssignBooking,
   applyCreateBooking,
   applyDeleteCustomExpenseCategory,
+  applyDeleteEditor,
   applyDeleteExpense,
   applyDeleteHospital,
   applyDeletePackage,
   applyDeletePayment,
   applyDeleteStaff,
   applyMarkExpensePaid,
+  applyMarkNotificationsRead,
   applyRecordPayment,
   applyRepeatRecurringExpenses,
+  applyResetEditorPassword,
   applyResetStaffPassword,
   applyReviseNewBooking,
+  applyRunDeliveryReminders,
   applySetBookingPaidStatus,
+  applyToggleEditorActive,
   applyToggleStaffActive,
   applyUpdateBooking,
   applyUpdateBookingStatus,
+  applyUpdateEditingTaskProgress,
   applyUpsertCustomer,
+  applyUpsertEditor,
   applyUpsertExpense,
   applyUpsertHospital,
   applyUpsertStaff,
@@ -75,6 +87,7 @@ import {
   makeStudioId,
   migrateCachedStudioState,
   type CreateBookingPayload,
+  type UpdateEditingTaskInput,
   type UpsertExpenseInput,
 } from './studioLogic';
 
@@ -89,11 +102,12 @@ export interface ToastItem {
 }
 
 export interface StudioContextValue {
-  /** Active signed-in session (Admin or Staff). Kept as `admin` for backward compatibility + aliased as `currentUser`. */
+  /** Active signed-in session (Admin, Staff, or Editor). Kept as `admin` for backward compatibility + aliased as `currentUser`. */
   admin: SessionUser | null;
   currentUser: SessionUser | null;
   isAdmin: boolean;
   isStaff: boolean;
+  isEditor: boolean;
 
   isDemoDataLoaded: boolean;
   theme: 'light' | 'dark';
@@ -165,6 +179,29 @@ export interface StudioContextValue {
   toggleStaffActive: (staffId: string) => void;
   resetStaffPassword: (staffId: string, newPassword: string) => { ok: boolean; error?: string };
   deleteStaff: (staffId: string) => void;
+
+  // Editor Management (Admin only)
+  upsertEditor: (input: {
+    id?: string;
+    name: string;
+    email: string;
+    password?: string;
+    isActive?: boolean;
+  }) => { ok: boolean; editor?: EditorMember; error?: string };
+  toggleEditorActive: (editorId: string) => void;
+  resetEditorPassword: (editorId: string, newPassword: string) => { ok: boolean; error?: string };
+  deleteEditor: (editorId: string) => void;
+
+  // Editor Workflow & Automatic 3-Day Delivery Reminders
+  updateEditingTask: (
+    taskId: string,
+    input: UpdateEditingTaskInput
+  ) => { ok: boolean; task?: EditingTask; error?: string };
+  runDeliveryReminders: () => void;
+  markNotificationsRead: (
+    recipientRole: NotificationRecipientRole,
+    notificationId?: string
+  ) => void;
 
   // Mutations (mirrors Phase-3 Cloudflare Worker REST API)
   upsertHospital: (
@@ -279,7 +316,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const saved = localStorage.getItem(AUTH_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as SessionUser;
-        return { ...parsed, role: parsed.role === 'staff' ? 'staff' : 'admin' };
+        const normalizedRole: UserRole =
+          parsed.role === 'staff' || parsed.role === 'editor' ? parsed.role : 'admin';
+        return { ...parsed, role: normalizedRole };
       }
     } catch {
       // ignore
@@ -332,6 +371,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const isAdmin = currentUser?.role === 'admin';
   const isStaff = currentUser?.role === 'staff';
+  const isEditor = currentUser?.role === 'editor';
 
   useEffect(() => {
     try {
@@ -370,24 +410,81 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Auto sign-out if a currently logged-in staff account gets disabled or removed
+  // Auto sign-out if a currently logged-in staff or editor account gets disabled or removed
   useEffect(() => {
-    if (!currentUser || currentUser.role !== 'staff') return;
-    const member = state.staff.find((s) => s.id === (currentUser.staffId || currentUser.id));
-    if (!member || !member.isActive) {
-      setCurrentUser(null);
-      try {
-        localStorage.removeItem(AUTH_KEY);
-      } catch {
-        // ignore
+    if (!currentUser) return;
+    if (currentUser.role === 'staff') {
+      const member = state.staff.find((s) => s.id === (currentUser.staffId || currentUser.id));
+      if (!member || !member.isActive) {
+        setCurrentUser(null);
+        try {
+          localStorage.removeItem(AUTH_KEY);
+        } catch {
+          // ignore
+        }
+        notify(
+          'Session ended',
+          'Your staff account is no longer active. Please contact Admin.',
+          'warning'
+        );
       }
-      notify(
-        'Session ended',
-        'Your staff account is no longer active. Please contact Admin.',
-        'warning'
+    } else if (currentUser.role === 'editor') {
+      const member = (state.editors ?? []).find(
+        (e) => e.id === (currentUser.editorId || currentUser.id)
       );
+      if (!member || !member.isActive) {
+        setCurrentUser(null);
+        try {
+          localStorage.removeItem(AUTH_KEY);
+        } catch {
+          // ignore
+        }
+        notify(
+          'Session ended',
+          'Your editor account is no longer active. Please contact Admin.',
+          'warning'
+        );
+      }
     }
-  }, [currentUser, state.staff, notify]);
+  }, [currentUser, state.staff, state.editors, notify]);
+
+  // Automatic Background 3-Day Delivery Reminder Engine
+  // Runs on boot, every 60s, and on tab focus/visibility — even when NOBODY is logged in!
+  useEffect(() => {
+    const evaluateNow = () => {
+      const nowISO = new Date().toISOString();
+      setState((prev) => {
+        const res = applyRunDeliveryReminders(prev, nowISO, makeId);
+        return res.changed ? res.state : prev;
+      });
+    };
+
+    evaluateNow();
+    const intervalId = window.setInterval(evaluateNow, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') evaluateNow();
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = migrateCachedStudioState(JSON.parse(e.newValue) as DemoStoreState);
+          setState(parsed);
+        } catch {
+          // ignore malformed storage sync
+        }
+      }
+    };
+
+    window.addEventListener('focus', evaluateNow);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', evaluateNow);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   // Clamp activeNav whenever user changes (e.g., staff can only visit Bookings, Hospitals, WhatsApp)
   const setActiveNav = useCallback(
@@ -431,10 +528,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       notify(
         result.user.role === 'staff'
           ? `Welcome, ${result.user.name}`
-          : 'Welcome back to Totway Studios',
+          : result.user.role === 'editor'
+            ? `Welcome, ${result.user.name}`
+            : 'Welcome back to Totway Studios',
         result.user.role === 'staff'
           ? 'Signed into your Staff workspace.'
-          : 'Signed into your private studio workspace.'
+          : result.user.role === 'editor'
+            ? 'Signed into your Editor Dashboard.'
+            : 'Signed into your private studio workspace.'
       );
       return { ok: true };
     },
@@ -442,7 +543,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const logout = useCallback(() => {
-    const wasStaff = currentUser?.role === 'staff';
+    const prevRole = currentUser?.role;
     setCurrentUser(null);
     setBookingModalOpen(false);
     setPreviewInvoiceId(null);
@@ -452,7 +553,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {
       // ignore
     }
-    notify('Signed out', wasStaff ? 'Staff session closed.' : 'Admin session closed.', 'info');
+    notify(
+      'Signed out',
+      prevRole === 'staff'
+        ? 'Staff session closed.'
+        : prevRole === 'editor'
+          ? 'Editor session closed.'
+          : 'Admin session closed.',
+      'info'
+    );
   }, [currentUser?.role, notify]);
 
   const loadDemoDataset = useCallback(() => {
@@ -636,6 +745,121 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, notify, state.staff]
   );
 
+  // Editor Account Management (Admin only)
+  const upsertEditor = useCallback(
+    (input: {
+      id?: string;
+      name: string;
+      email: string;
+      password?: string;
+      isActive?: boolean;
+    }) => {
+      if (!canManageEditors(currentUser)) {
+        return { ok: false, error: 'Only Admin can manage editor accounts.' };
+      }
+      const now = new Date().toISOString();
+      const res = applyUpsertEditor(state, input, now, makeId, currentUser);
+      if (!res.editor) {
+        return { ok: false, error: res.error || 'Could not save editor account.' };
+      }
+      setState(res.state);
+      notify(res.isNew ? 'Editor account created' : 'Editor account updated', res.editor.name);
+      return { ok: true, editor: res.editor };
+    },
+    [currentUser, notify, state]
+  );
+
+  const toggleEditorActive = useCallback(
+    (editorId: string) => {
+      if (!canManageEditors(currentUser)) return;
+      const target = (state.editors ?? []).find((e) => e.id === editorId);
+      if (!target) return;
+      setState((prev) => applyToggleEditorActive(prev, editorId, currentUser));
+      notify(
+        target.isActive ? 'Editor account disabled' : 'Editor account enabled',
+        target.name,
+        'info'
+      );
+    },
+    [currentUser, notify, state.editors]
+  );
+
+  const resetEditorPassword = useCallback(
+    (editorId: string, newPassword: string) => {
+      if (!canManageEditors(currentUser)) {
+        return { ok: false, error: 'Only Admin can reset editor passwords.' };
+      }
+      const res = applyResetEditorPassword(state, editorId, newPassword, currentUser);
+      if (!res.ok) return { ok: false, error: res.error };
+      setState(res.state);
+      notify('Editor password updated');
+      return { ok: true };
+    },
+    [currentUser, notify, state]
+  );
+
+  const deleteEditor = useCallback(
+    (editorId: string) => {
+      if (!canManageEditors(currentUser)) return;
+      const target = (state.editors ?? []).find((e) => e.id === editorId);
+      setState((prev) => applyDeleteEditor(prev, editorId, currentUser));
+      notify(
+        'Editor account removed',
+        target ? `${target.name} removed. Existing editing tasks remain saved.` : undefined,
+        'info'
+      );
+    },
+    [currentUser, notify, state.editors]
+  );
+
+  const updateEditingTask = useCallback(
+    (taskId: string, input: UpdateEditingTaskInput) => {
+      if (!canUpdateEditingTask(currentUser)) {
+        return { ok: false, error: 'Only Admin or Editor can update editing tasks.' };
+      }
+      const now = new Date().toISOString();
+      const res = applyUpdateEditingTaskProgress(state, taskId, input, now, currentUser);
+      if (!res.task) {
+        return { ok: false, error: res.error || 'Could not update task.' };
+      }
+      setState(res.state);
+      if (input.status === 'delivered') {
+        notify(
+          'Marked Delivered to Customer',
+          `All future 3-day reminders for ${res.task.invoiceNumber} have been stopped.`,
+          'success'
+        );
+      } else if (input.status === 'completed') {
+        notify(
+          'Editing Marked Completed',
+          `Completed photos saved for ${res.task.customerName} (${res.task.invoiceNumber}).`,
+          'success'
+        );
+      } else if (input.status === 'in_progress') {
+        notify('Editing Started', `${res.task.customerName} (${res.task.invoiceNumber})`, 'info');
+      } else {
+        notify('Editing task updated', res.task.invoiceNumber, 'info');
+      }
+      return { ok: true, task: res.task };
+    },
+    [currentUser, notify, state]
+  );
+
+  const runDeliveryReminders = useCallback(() => {
+    const now = new Date().toISOString();
+    setState((prev) => {
+      const res = applyRunDeliveryReminders(prev, now, makeId);
+      return res.changed ? res.state : prev;
+    });
+  }, []);
+
+  const markNotificationsRead = useCallback(
+    (recipientRole: NotificationRecipientRole, notificationId?: string) => {
+      setState((prev) => applyMarkNotificationsRead(prev, recipientRole, notificationId));
+    },
+    []
+  );
+
   const upsertHospital = useCallback(
     (
       input: Omit<Hospital, 'id' | 'createdAt' | 'createdById' | 'createdByName'> & {
@@ -704,6 +928,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               b.id === bookingId ? { ...b, driveFolderUrl, updatedAt: now } : b
             )
           : prev.bookings,
+        editingTasks: (prev.editingTasks ?? []).map((t) =>
+          (bookingId ? t.bookingId === bookingId : t.customerId === customerId)
+            ? { ...t, driveFolderUrl, updatedAt: now }
+            : t
+        ),
       }));
       notify('Drive link saved', 'Kept private — never printed on invoices or WhatsApp.');
     },
@@ -822,8 +1051,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       setState(nextState);
       notify(
-        `Booking ${booking.bookingCode} created`,
-        `Invoice ${invoice.invoiceNumber} is ready to view or send on WhatsApp.`
+        `Booking ${booking.bookingCode} & Invoice ${invoice.invoiceNumber} created`,
+        'Automatically sent to Editor Dashboard with a 3-day delivery reminder.'
       );
       return { booking, invoice };
     },
@@ -1282,6 +1511,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currentUser,
       isAdmin,
       isStaff,
+      isEditor,
       isDemoDataLoaded,
       theme,
       activeNav: activeNavState,
@@ -1320,6 +1550,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleStaffActive,
       resetStaffPassword,
       deleteStaff,
+      upsertEditor,
+      toggleEditorActive,
+      resetEditorPassword,
+      deleteEditor,
+      updateEditingTask,
+      runDeliveryReminders,
+      markNotificationsRead,
       upsertHospital,
       deleteHospital,
       upsertCustomer,
@@ -1354,6 +1591,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currentUser,
       isAdmin,
       isStaff,
+      isEditor,
       isDemoDataLoaded,
       theme,
       activeNavState,
@@ -1392,6 +1630,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       toggleStaffActive,
       resetStaffPassword,
       deleteStaff,
+      upsertEditor,
+      toggleEditorActive,
+      resetEditorPassword,
+      deleteEditor,
+      updateEditingTask,
+      runDeliveryReminders,
+      markNotificationsRead,
       upsertHospital,
       deleteHospital,
       upsertCustomer,

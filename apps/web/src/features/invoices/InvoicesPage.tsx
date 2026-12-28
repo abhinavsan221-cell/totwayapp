@@ -34,9 +34,11 @@ import {
 import {
   formatDateDisplay,
   getTodayISO,
+  EDITING_STATUS_META,
   PAYMENT_METHOD_LABELS,
   PAYMENT_STATUS_META,
 } from '../../utils/formatters';
+import { canViewBooking } from '../../utils/permissions';
 import { ExcelExportModal } from '../../components/shared/ExcelExportModal';
 
 export interface InvoicesPageProps {
@@ -518,6 +520,9 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   hideTopTabs = false,
 }) => {
   const {
+    currentUser,
+    isAdmin,
+    isStaff,
     state,
     deletePayment,
     openInvoicePreview,
@@ -525,7 +530,9 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     openNewBookingModal,
   } = useStudio();
 
-  const [activeTab, setActiveTab] = useState<'invoices' | 'payments'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'invoices' | 'payments'>(
+    isStaff ? 'invoices' : initialTab
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<InvoiceStatusFilter>('all');
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -534,8 +541,8 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
   const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+    setActiveTab(isStaff ? 'invoices' : initialTab);
+  }, [initialTab, isStaff]);
 
   const customerMap = useMemo(
     () => new Map(state.customers.map((c) => [c.id, c])),
@@ -545,15 +552,28 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
     () => new Map(state.bookings.map((b) => [b.id, b])),
     [state.bookings]
   );
+  const editingTaskByInvoiceMap = useMemo(
+    () => new Map((state.editingTasks ?? []).map((t) => [t.invoiceId, t])),
+    [state.editingTasks]
+  );
+
+  // Role-scoped invoices: Admin sees all; Staff sees strictly their own/assigned invoices
+  const roleScopedInvoices = useMemo(() => {
+    if (!isStaff) return state.invoices;
+    return state.invoices.filter((inv) => {
+      const bk = bookingMap.get(inv.bookingId);
+      return bk ? canViewBooking(currentUser, bk) : false;
+    });
+  }, [isStaff, state.invoices, bookingMap, currentUser]);
 
   const summary = useMemo(
-    () => computeInvoicesSummary(state.invoices, state.bookings),
-    [state.invoices, state.bookings]
+    () => computeInvoicesSummary(roleScopedInvoices, state.bookings),
+    [roleScopedInvoices, state.bookings]
   );
 
   const filteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return state.invoices
+    return roleScopedInvoices
       .filter((inv) => {
         const isCancelled = bookingMap.get(inv.bookingId)?.status === 'cancelled';
         if (statusFilter === 'cancelled') return isCancelled;
@@ -572,7 +592,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
       })
       .slice()
       .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
-  }, [state.invoices, bookingMap, searchQuery, statusFilter]);
+  }, [roleScopedInvoices, bookingMap, searchQuery, statusFilter]);
 
   const pendingBookings = useMemo(
     () =>
@@ -599,39 +619,55 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="font-heading text-2xl sm:text-3xl text-[var(--fg)] tracking-tight leading-tight">
-            {activeTab === 'payments' ? 'Payments & Pending' : 'Invoices'}
+            {isStaff ? 'My Invoices' : activeTab === 'payments' ? 'Payments & Pending' : 'Invoices'}
           </h1>
           <p className="text-sm text-[var(--fg-muted)] mt-1">
-            {activeTab === 'payments'
-              ? 'Collect balances and track received payments.'
-              : 'View, download, and send customer bills.'}
+            {isStaff
+              ? 'Create new invoices — every invoice is automatically sent to the Editor Dashboard with a 3-day delivery reminder.'
+              : activeTab === 'payments'
+                ? 'Collect balances and track received payments.'
+                : 'Create, view, and send customer bills. Every invoice automatically notifies the Editor.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <Button
-            variant="secondary"
-            size="md"
-            onClick={() => setExportOpen(true)}
-            className="flex-1 sm:flex-initial"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-[var(--primary)]" />
-            Excel
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            onClick={() => openAddPayment(null)}
-            className="flex-1 sm:flex-initial"
-          >
-            <Plus className="w-4 h-4" />
-            Add Payment
-          </Button>
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          {isAdmin && (
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setExportOpen(true)}
+              className="flex-1 sm:flex-initial"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[var(--primary)]" />
+              Excel
+            </Button>
+          )}
+          {isAdmin && activeTab === 'payments' ? (
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => openAddPayment(null)}
+              className="flex-1 sm:flex-initial"
+            >
+              <Plus className="w-4 h-4" />
+              Add Payment
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => openNewBookingModal()}
+              className="flex-1 sm:flex-initial"
+            >
+              <Plus className="w-4 h-4" />
+              Create Invoice
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* Optional inner switch when rendered standalone */}
-      {!hideTopTabs && (
+      {/* Optional inner switch when rendered standalone (Admin only) */}
+      {!hideTopTabs && isAdmin && (
         <div
           role="tablist"
           aria-label="Invoices and payments"
@@ -677,27 +713,29 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
       {/* ======================== INVOICES TAB ======================== */}
       {activeTab === 'invoices' && (
         <div key="tab-invoices" className="space-y-5 totway-tab-enter">
-          {/* Simple 3-Card Summary */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Card className="p-5">
-              <div className="text-xs font-medium text-[var(--fg-muted)]">Total Billed</div>
-              <div className="font-heading text-2xl sm:text-3xl text-[var(--fg)] tabular-nums mt-1.5">
-                {formatINR(summary.totalBilled)}
-              </div>
-            </Card>
-            <Card className="p-5">
-              <div className="text-xs font-medium text-[var(--fg-muted)]">Collected</div>
-              <div className="font-heading text-2xl sm:text-3xl text-[var(--success)] tabular-nums mt-1.5">
-                {formatINR(summary.totalCollected)}
-              </div>
-            </Card>
-            <Card className="p-5">
-              <div className="text-xs font-medium text-[var(--fg-muted)]">Pending</div>
-              <div className="font-heading text-2xl sm:text-3xl text-[var(--primary)] tabular-nums mt-1.5">
-                {formatINR(summary.totalPending)}
-              </div>
-            </Card>
-          </div>
+          {/* Simple 3-Card Summary (Admin Only — never leak studio revenue to Staff) */}
+          {isAdmin && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Card className="p-5">
+                <div className="text-xs font-medium text-[var(--fg-muted)]">Total Billed</div>
+                <div className="font-heading text-2xl sm:text-3xl text-[var(--fg)] tabular-nums mt-1.5">
+                  {formatINR(summary.totalBilled)}
+                </div>
+              </Card>
+              <Card className="p-5">
+                <div className="text-xs font-medium text-[var(--fg-muted)]">Collected</div>
+                <div className="font-heading text-2xl sm:text-3xl text-[var(--success)] tabular-nums mt-1.5">
+                  {formatINR(summary.totalCollected)}
+                </div>
+              </Card>
+              <Card className="p-5">
+                <div className="text-xs font-medium text-[var(--fg-muted)]">Pending</div>
+                <div className="font-heading text-2xl sm:text-3xl text-[var(--primary)] tabular-nums mt-1.5">
+                  {formatINR(summary.totalPending)}
+                </div>
+              </Card>
+            </div>
+          )}
 
           {/* Search & Simple Filter Pills */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -724,7 +762,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { key: 'all' as const, label: 'All', count: state.invoices.length },
+                  { key: 'all' as const, label: 'All', count: roleScopedInvoices.length },
                   { key: 'pending' as const, label: 'Pending', count: summary.pendingCount },
                   { key: 'paid' as const, label: 'Paid', count: summary.paidCount },
                   ...(summary.cancelledCount > 0
@@ -811,6 +849,8 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                       {filteredInvoices.map((inv) => {
                         const isCancelled = bookingMap.get(inv.bookingId)?.status === 'cancelled';
                         const meta = PAYMENT_STATUS_META[inv.status];
+                        const editTask = editingTaskByInvoiceMap.get(inv.id);
+                        const editMeta = editTask ? EDITING_STATUS_META[editTask.status] : null;
                         return (
                           <tr
                             key={inv.id}
@@ -836,6 +876,9 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                               </div>
                               <div className="text-xs text-[var(--fg-subtle)] mt-0.5">
                                 {inv.snapshot.bookingCode}
+                                {!isCancelled && editTask && (
+                                  <span> · Due {formatDateDisplay(editTask.deliveryDeadline)}</span>
+                                )}
                               </div>
                             </td>
                             <td className="py-4 px-4 text-[var(--fg-muted)] max-w-[220px] truncate">
@@ -868,11 +911,18 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                               )}
                             </td>
                             <td className="py-4 px-4 whitespace-nowrap">
-                              {isCancelled ? (
-                                <Badge tone="danger">Cancelled</Badge>
-                              ) : (
-                                <Badge tone={meta.tone}>{meta.label}</Badge>
-                              )}
+                              <div className="flex flex-col items-start gap-1">
+                                {isCancelled ? (
+                                  <Badge tone="danger">Cancelled</Badge>
+                                ) : (
+                                  <Badge tone={meta.tone}>{meta.label}</Badge>
+                                )}
+                                {!isCancelled && editMeta && (
+                                  <Badge tone={editMeta.tone} className="text-[10px]">
+                                    Editor: {editMeta.label}
+                                  </Badge>
+                                )}
+                              </div>
                             </td>
                             <td className="py-4 px-5 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-2">
@@ -913,6 +963,8 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                 {filteredInvoices.map((inv) => {
                   const isCancelled = bookingMap.get(inv.bookingId)?.status === 'cancelled';
                   const meta = PAYMENT_STATUS_META[inv.status];
+                  const editTask = editingTaskByInvoiceMap.get(inv.id);
+                  const editMeta = editTask ? EDITING_STATUS_META[editTask.status] : null;
                   return (
                     <Card
                       key={inv.id}
@@ -933,12 +985,24 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({
                           <div className="text-xs text-[var(--fg-muted)] truncate mt-0.5">
                             {inv.snapshot.packageName} · {formatDateDisplay(inv.issuedAt)}
                           </div>
+                          {!isCancelled && editTask && (
+                            <div className="text-[11px] text-[var(--primary)] mt-1">
+                              Editor delivery due {formatDateDisplay(editTask.deliveryDeadline)}
+                            </div>
+                          )}
                         </div>
-                        {isCancelled ? (
-                          <Badge tone="danger">Cancelled</Badge>
-                        ) : (
-                          <Badge tone={meta.tone}>{meta.label}</Badge>
-                        )}
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          {isCancelled ? (
+                            <Badge tone="danger">Cancelled</Badge>
+                          ) : (
+                            <Badge tone={meta.tone}>{meta.label}</Badge>
+                          )}
+                          {!isCancelled && editMeta && (
+                            <Badge tone={editMeta.tone} className="text-[10px]">
+                              {editMeta.label}
+                            </Badge>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex items-center justify-between gap-4 pt-3 border-t border-[var(--border-subtle)] text-sm">

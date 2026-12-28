@@ -12,10 +12,11 @@ import {
   MessageCircle,
   Plus,
   Receipt,
+  Sparkles,
   Trash2,
   UserCheck,
 } from 'lucide-react';
-import { formatINR, type StaffMember } from '@totway/shared';
+import { formatINR, type EditorMember, type StaffMember } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
 import { computeStaffActivity } from '../../store/studioLogic';
 import {
@@ -45,6 +46,10 @@ export const TeamPage: React.FC = () => {
     toggleStaffActive,
     resetStaffPassword,
     deleteStaff,
+    upsertEditor,
+    toggleEditorActive,
+    resetEditorPassword,
+    deleteEditor,
     assignBooking,
     viewStaffBookings,
     openLogSalaryFlow,
@@ -72,6 +77,22 @@ export const TeamPage: React.FC = () => {
 
   // Confirm Remove Staff
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+
+  // Add / Edit Editor Modal
+  const [editorModalOpen, setEditorModalOpen] = useState(false);
+  const [editingEditor, setEditingEditor] = useState<EditorMember | null>(null);
+  const [editorName, setEditorName] = useState('');
+  const [editorEmail, setEditorEmail] = useState('');
+  const [editorPassword, setEditorPassword] = useState('');
+  const [showEditorPass, setShowEditorPass] = useState(false);
+  const [editorActive, setEditorActive] = useState(true);
+  const [editorError, setEditorError] = useState<string | null>(null);
+
+  // Reset Editor Password & Remove Confirm
+  const [resetEditorTarget, setResetEditorTarget] = useState<EditorMember | null>(null);
+  const [resetEditorPassValue, setResetEditorPassValue] = useState('');
+  const [resetEditorError, setResetEditorError] = useState<string | null>(null);
+  const [confirmRemoveEditorId, setConfirmRemoveEditorId] = useState<string | null>(null);
 
   const customerMap = useMemo(
     () => new Map(state.customers.map((c) => [c.id, c])),
@@ -159,6 +180,58 @@ export const TeamPage: React.FC = () => {
       return;
     }
     setStaffModalOpen(false);
+  };
+
+  const openAddEditor = () => {
+    setEditingEditor(null);
+    setEditorName('');
+    setEditorEmail('');
+    setEditorPassword('');
+    setShowEditorPass(false);
+    setEditorActive(true);
+    setEditorError(null);
+    setEditorModalOpen(true);
+  };
+
+  const openEditEditor = (ed: EditorMember) => {
+    setEditingEditor(ed);
+    setEditorName(ed.name);
+    setEditorEmail(ed.email);
+    setEditorPassword('');
+    setShowEditorPass(false);
+    setEditorActive(ed.isActive);
+    setEditorError(null);
+    setEditorModalOpen(true);
+  };
+
+  const handleSaveEditor = (e: React.FormEvent) => {
+    e.preventDefault();
+    setEditorError(null);
+    const res = upsertEditor({
+      id: editingEditor?.id,
+      name: editorName,
+      email: editorEmail,
+      password: editorPassword || undefined,
+      isActive: editorActive,
+    });
+    if (!res.ok) {
+      setEditorError(res.error || 'Could not save editor account.');
+      return;
+    }
+    setEditorModalOpen(false);
+  };
+
+  const handleResetEditorPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetEditorTarget) return;
+    setResetEditorError(null);
+    const res = resetEditorPassword(resetEditorTarget.id, resetEditorPassValue);
+    if (!res.ok) {
+      setResetEditorError(res.error || 'Could not update password.');
+      return;
+    }
+    setResetEditorTarget(null);
+    setResetEditorPassValue('');
   };
 
   const handleResetPassword = (e: React.FormEvent) => {
@@ -258,6 +331,125 @@ export const TeamPage: React.FC = () => {
           ))}
         </div>
       )}
+
+      {/* Photo Editors Management Section */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="font-heading text-lg sm:text-xl text-[var(--fg)]">Photo Editors</h2>
+            <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+              Editors sign in via the Editor tab, receive automatic tasks for every invoice, and manage 3-day delivery deadlines.
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={openAddEditor}>
+            <Plus className="w-4 h-4" />
+            Add Editor
+          </Button>
+        </div>
+
+        {(state.editors ?? []).length === 0 ? (
+          <Card className="p-6 text-center space-y-2.5">
+            <p className="text-sm text-[var(--fg-muted)]">No editor accounts added yet.</p>
+            <Button size="sm" onClick={openAddEditor}>
+              <Plus className="w-4 h-4" />
+              Add Photo Editor
+            </Button>
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {(state.editors ?? []).map((editor) => {
+              const allTasks = state.editingTasks ?? [];
+              const activeCount = allTasks.filter(
+                (t) =>
+                  t.assignedEditorId === editor.id &&
+                  t.status !== 'delivered' &&
+                  t.status !== 'completed'
+              ).length;
+              const completedCount = allTasks.filter(
+                (t) =>
+                  t.assignedEditorId === editor.id &&
+                  (t.status === 'completed' || t.status === 'delivered')
+              ).length;
+
+              return (
+                <Card key={editor.id} className="p-4 sm:p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="h-10 w-10 rounded-full bg-[var(--info-bg)] text-[var(--info)] font-semibold text-xs flex items-center justify-center shrink-0">
+                        <Sparkles className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <h3 className="font-heading text-base sm:text-lg text-[var(--fg)] truncate">
+                            {editor.name}
+                          </h3>
+                          {!editor.isActive && <Badge tone="neutral">Paused</Badge>}
+                        </div>
+                        <div className="text-xs text-[var(--fg-muted)] truncate">{editor.email}</div>
+                      </div>
+                    </div>
+
+                    <Switch
+                      checked={editor.isActive}
+                      onChange={() => toggleEditorActive(editor.id)}
+                      aria-label={`Toggle ${editor.name} active`}
+                    />
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="text-[var(--fg-muted)] tabular-nums">
+                      <span className="font-medium text-[var(--fg)]">{activeCount} active</span>
+                      {' · '}
+                      <span>{completedCount} completed</span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <Button variant="ghost" size="sm" onClick={() => openEditEditor(editor)}>
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Edit
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setResetEditorTarget(editor);
+                          setResetEditorPassValue('');
+                          setResetEditorError(null);
+                        }}
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Password
+                      </Button>
+                      {confirmRemoveEditorId === editor.id ? (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => {
+                            deleteEditor(editor.id);
+                            setConfirmRemoveEditorId(null);
+                          }}
+                        >
+                          Confirm
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Remove ${editor.name}`}
+                          onClick={() => setConfirmRemoveEditorId(editor.id)}
+                          className="text-[var(--danger)]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Compact Assign Upcoming Shoots List */}
       <section className="space-y-3">
@@ -619,6 +811,134 @@ export const TeamPage: React.FC = () => {
               type="text"
               value={resetPassValue}
               onChange={(e) => setResetPassValue(e.target.value)}
+              placeholder="Enter new password"
+              required
+            />
+          </Field>
+        </form>
+      </Modal>
+
+      {/* Add / Edit Editor Account Modal */}
+      <Modal
+        open={editorModalOpen}
+        onClose={() => setEditorModalOpen(false)}
+        title={editingEditor ? 'Edit Editor Account' : 'Add Editor Account'}
+        subtitle="Editors sign in using the Editor tab on the login page."
+        size="md"
+        footer={
+          <>
+            <Button variant="outline" type="button" onClick={() => setEditorModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="team-editor-form">
+              <Check className="w-4 h-4" />
+              {editingEditor ? 'Save Changes' : 'Create Editor Account'}
+            </Button>
+          </>
+        }
+      >
+        <form id="team-editor-form" onSubmit={handleSaveEditor} className="space-y-4">
+          {editorError && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[var(--danger-bg)] border border-[var(--danger)]/20 text-xs text-[var(--danger)]">
+              {editorError}
+            </div>
+          )}
+
+          <Field label="Full Name" required>
+            <Input
+              value={editorName}
+              onChange={(e) => setEditorName(e.target.value)}
+              placeholder="e.g. Arjun Verma"
+              required
+            />
+          </Field>
+
+          <Field label="Login Email" required>
+            <Input
+              type="email"
+              value={editorEmail}
+              onChange={(e) => setEditorEmail(e.target.value)}
+              placeholder="arjun@totwaystudios.com"
+              required
+            />
+          </Field>
+
+          <Field
+            label={editingEditor ? 'New Password (Optional)' : 'Password'}
+            required={!editingEditor}
+            hint={
+              editingEditor
+                ? 'Leave blank to keep their current password.'
+                : 'Minimum 6 characters.'
+            }
+          >
+            <div className="relative">
+              <Input
+                type={showEditorPass ? 'text' : 'password'}
+                value={editorPassword}
+                onChange={(e) => setEditorPassword(e.target.value)}
+                placeholder={editingEditor ? 'Leave blank to keep' : 'Set login password'}
+                className="pr-11"
+                required={!editingEditor}
+              />
+              <button
+                type="button"
+                onClick={() => setShowEditorPass((v) => !v)}
+                aria-label={showEditorPass ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-lg flex items-center justify-center text-[var(--fg-muted)] hover:bg-[var(--secondary)] cursor-pointer"
+              >
+                {showEditorPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </Field>
+
+          <div className="pt-2 border-t border-[var(--border-subtle)]">
+            <Switch
+              checked={editorActive}
+              onChange={setEditorActive}
+              label="Account active"
+              description="Disabled editors are signed out and cannot log in until re-enabled."
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Reset Editor Password Modal */}
+      <Modal
+        open={Boolean(resetEditorTarget)}
+        onClose={() => setResetEditorTarget(null)}
+        title="Reset Editor Password"
+        subtitle={
+          resetEditorTarget ? `${resetEditorTarget.name} (${resetEditorTarget.email})` : undefined
+        }
+        size="md"
+        footer={
+          <>
+            <Button variant="outline" type="button" onClick={() => setResetEditorTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="team-reset-editor-pw-form">
+              <KeyRound className="w-4 h-4" />
+              Update Password
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="team-reset-editor-pw-form"
+          onSubmit={handleResetEditorPassword}
+          className="space-y-4"
+        >
+          {resetEditorError && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[var(--danger-bg)] border border-[var(--danger)]/20 text-xs text-[var(--danger)]">
+              {resetEditorError}
+            </div>
+          )}
+          <Field label="New Password" required hint="Minimum 6 characters.">
+            <Input
+              type="text"
+              value={resetEditorPassValue}
+              onChange={(e) => setResetEditorPassValue(e.target.value)}
               placeholder="Enter new password"
               required
             />
