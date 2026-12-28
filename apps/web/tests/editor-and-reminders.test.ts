@@ -468,15 +468,20 @@ describe('Automatic Editing Task Creation & 3-Day Delivery Reminder Workflow', (
     expect(loginSource).toContain("handleSelectRole('editor')");
     expect(loginSource).toContain('Sign In as Editor');
 
-    expect(editorDashboardSource).toContain('task.customerName');
-    expect(editorDashboardSource).toContain('task.customerPhone');
-    expect(editorDashboardSource).toContain('task.invoiceNumber');
-    expect(editorDashboardSource).toContain('task.invoiceCreatedAt');
-    expect(editorDashboardSource).toContain('task.packageName');
-    expect(editorDashboardSource).toContain('task.shootDate');
-    expect(editorDashboardSource).toContain('task.driveFolderUrl');
-    expect(editorDashboardSource).toContain('task.deliveryDeadline');
-    expect(editorDashboardSource).toContain('task.status');
+    expect(editorDashboardSource).toContain('detailTask.customerName');
+    expect(editorDashboardSource).toContain('detailTask.customerPhone');
+    expect(editorDashboardSource).toContain('detailTask.invoiceNumber');
+    expect(editorDashboardSource).toContain('detailTask.invoiceCreatedAt');
+    expect(editorDashboardSource).toContain('detailTask.packageName');
+    expect(editorDashboardSource).toContain('detailTask.shootDate');
+    expect(editorDashboardSource).toContain('detailTask.driveFolderUrl');
+    expect(editorDashboardSource).toContain('detailTask.deliveryDeadline');
+    expect(editorDashboardSource).toContain('detailTask.status');
+    // Simplified Editor tab invariants: 3 clean tabs (To Do / Completed / All), no extra Start Editing / Check Reminders clutter
+    expect(editorDashboardSource).toContain("label: 'To Do'");
+    expect(editorDashboardSource).toContain("label: 'Completed'");
+    expect(editorDashboardSource).not.toContain('Start Editing');
+    expect(editorDashboardSource).not.toContain('Check Reminders');
 
     expect(invoicesPageSource).toContain('Create Invoice');
     expect(invoicesPageSource).toContain('roleScopedInvoices');
