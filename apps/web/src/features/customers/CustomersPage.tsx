@@ -46,6 +46,7 @@ import {
 
 export interface CustomersPageProps {
   initialTab?: 'customers' | 'drive';
+  hideTopTabs?: boolean;
 }
 
 type MainTab = 'customers' | 'drive';
@@ -69,7 +70,10 @@ function buildSuggestedFolderName(
     .replace(/\{shootDate\}/gi, params.shootDate);
 }
 
-export const CustomersPage: React.FC<CustomersPageProps> = ({ initialTab = 'customers' }) => {
+export const CustomersPage: React.FC<CustomersPageProps> = ({
+  initialTab = 'customers',
+  hideTopTabs = false,
+}) => {
   const {
     state,
     upsertCustomer,
@@ -412,34 +416,36 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({ initialTab = 'cust
         }
         actions={
           <>
-            <div className="inline-flex rounded-xl bg-[var(--card)] border border-[var(--border)] p-1">
-              <button
-                type="button"
-                onClick={() => setActiveTab('customers')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  activeTab === 'customers'
-                    ? 'bg-[var(--primary)] text-[var(--primary-fg)]'
-                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                }`}
-              >
-                All Customers
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('drive')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  activeTab === 'drive'
-                    ? 'bg-[var(--primary)] text-[var(--primary-fg)]'
-                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                }`}
-              >
-                Drive Folders
-              </button>
-            </div>
+            {!hideTopTabs && (
+              <div className="inline-flex rounded-xl bg-[var(--card)] border border-[var(--border)] p-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('customers')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    activeTab === 'customers'
+                      ? 'bg-[var(--primary)] text-[var(--primary-fg)]'
+                      : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                  }`}
+                >
+                  All Customers
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('drive')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    activeTab === 'drive'
+                      ? 'bg-[var(--primary)] text-[var(--primary-fg)]'
+                      : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                  }`}
+                >
+                  Drive Folders
+                </button>
+              </div>
+            )}
 
             <Button variant="secondary" size="md" onClick={() => setExportOpen(true)}>
               <FileSpreadsheet className="w-4 h-4 text-[var(--primary)]" />
-              Export Excel
+              Excel
             </Button>
 
             <Button onClick={openAddCustomerModal}>

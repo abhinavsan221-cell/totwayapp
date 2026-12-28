@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
+  ChevronDown,
+  ChevronUp,
   Clock,
   FileText,
   IndianRupee,
@@ -82,6 +84,7 @@ export const WhatsAppPage: React.FC = () => {
   const [selectedEventKey, setSelectedEventKey] =
     useState<WhatsAppEventKey>('booking_confirmation');
   const [historySearch, setHistorySearch] = useState('');
+  const [showCustomSend, setShowCustomSend] = useState(false);
 
   // Keep customer & booking auto-synced
   useEffect(() => {
@@ -427,83 +430,105 @@ export const WhatsAppPage: React.FC = () => {
         </section>
       )}
 
-      {/* Custom Send a Message Card */}
-      <Card className="p-5 sm:p-6 space-y-4">
-        <h2 className="font-heading text-xl text-[var(--fg)]">
-          Custom Send
-        </h2>
+      {/* Collapsible Custom Send Card */}
+      <Card className="p-4 sm:p-5">
+        <button
+          type="button"
+          onClick={() => setShowCustomSend((v) => !v)}
+          className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+        >
+          <div>
+            <h2 className="font-heading text-base sm:text-lg text-[var(--fg)]">
+              Send to Another Customer or Template
+            </h2>
+            <p className="text-xs text-[var(--fg-muted)] mt-0.5">
+              Pick any saved customer, booking, and message type manually
+            </p>
+          </div>
+          <span className="h-8 w-8 rounded-full bg-[var(--secondary)] text-[var(--fg-muted)] flex items-center justify-center shrink-0">
+            {showCustomSend || quickSendBookings.length === 0 ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </span>
+        </button>
 
-        {selectableCustomers.length === 0 ? (
-          <p className="text-sm text-[var(--fg-muted)]">
-            {isStaff
-              ? 'Create a booking first to send WhatsApp messages for your bookings.'
-              : 'Add a customer or booking first to send a WhatsApp message.'}
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-            <div className="md:col-span-4">
-              <Field label="Customer">
-                <Select
-                  value={selectedCustomerId}
-                  onChange={(e) => setSelectedCustomerId(e.target.value)}
-                >
-                  {selectableCustomers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({formatPhoneDisplay(c.whatsappNumber)})
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
+        {(showCustomSend || quickSendBookings.length === 0) && (
+          <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] totway-tab-enter">
+            {selectableCustomers.length === 0 ? (
+              <p className="text-sm text-[var(--fg-muted)]">
+                {isStaff
+                  ? 'Create a booking first to send WhatsApp messages for your bookings.'
+                  : 'Add a customer or booking first to send a WhatsApp message.'}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                <div className="md:col-span-4">
+                  <Field label="Customer">
+                    <Select
+                      value={selectedCustomerId}
+                      onChange={(e) => setSelectedCustomerId(e.target.value)}
+                    >
+                      {selectableCustomers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({formatPhoneDisplay(c.whatsappNumber)})
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
 
-            <div className="md:col-span-3">
-              <Field label="Booking">
-                <Select
-                  value={selectedBookingId}
-                  onChange={(e) => setSelectedBookingId(e.target.value)}
-                  disabled={customerBookings.length === 0}
-                >
-                  {customerBookings.length === 0 ? (
-                    <option value="">No bookings yet</option>
-                  ) : (
-                    customerBookings.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.bookingCode} · {formatDateDisplay(b.shootDate)}
-                      </option>
-                    ))
-                  )}
-                </Select>
-              </Field>
-            </div>
+                <div className="md:col-span-3">
+                  <Field label="Booking">
+                    <Select
+                      value={selectedBookingId}
+                      onChange={(e) => setSelectedBookingId(e.target.value)}
+                      disabled={customerBookings.length === 0}
+                    >
+                      {customerBookings.length === 0 ? (
+                        <option value="">No bookings yet</option>
+                      ) : (
+                        customerBookings.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.bookingCode} · {formatDateDisplay(b.shootDate)}
+                          </option>
+                        ))
+                      )}
+                    </Select>
+                  </Field>
+                </div>
 
-            <div className="md:col-span-3">
-              <Field label="Message Type">
-                <Select
-                  value={selectedEventKey}
-                  onChange={(e) =>
-                    setSelectedEventKey(e.target.value as WhatsAppEventKey)
-                  }
-                >
-                  {state.templates.map((tpl) => (
-                    <option key={tpl.eventKey} value={tpl.eventKey}>
-                      {MESSAGE_TYPE_LABELS[tpl.eventKey] ?? tpl.title}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
+                <div className="md:col-span-3">
+                  <Field label="Message Type">
+                    <Select
+                      value={selectedEventKey}
+                      onChange={(e) =>
+                        setSelectedEventKey(e.target.value as WhatsAppEventKey)
+                      }
+                    >
+                      {state.templates.map((tpl) => (
+                        <option key={tpl.eventKey} value={tpl.eventKey}>
+                          {MESSAGE_TYPE_LABELS[tpl.eventKey] ?? tpl.title}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
 
-            <div className="md:col-span-2">
-              <Button
-                variant="whatsapp"
-                className="w-full"
-                disabled={!selectedCustomerId || (isStaff && !selectedBookingId)}
-                onClick={handleReviewAndSend}
-              >
-                <Send className="w-4 h-4" />
-                Review &amp; Send
-              </Button>
-            </div>
+                <div className="md:col-span-2">
+                  <Button
+                    variant="whatsapp"
+                    className="w-full"
+                    disabled={!selectedCustomerId || (isStaff && !selectedBookingId)}
+                    onClick={handleReviewAndSend}
+                  >
+                    <Send className="w-4 h-4" />
+                    Send
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Card>

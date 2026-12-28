@@ -4,19 +4,16 @@ import {
   Building2,
   Calendar,
   Check,
-  Clock,
+  ChevronRight,
   Edit3,
   Eye,
   EyeOff,
-  IndianRupee,
   KeyRound,
   MessageCircle,
   Plus,
   Receipt,
   Trash2,
   UserCheck,
-  Users,
-  Wallet,
 } from 'lucide-react';
 import { formatINR, type StaffMember } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
@@ -54,6 +51,9 @@ export const TeamPage: React.FC = () => {
   } = useStudio();
 
   const todayISO = getTodayISO();
+
+  // Detail modal when tapping any staff card
+  const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
 
   // Add / Edit Staff Modal
   const [staffModalOpen, setStaffModalOpen] = useState(false);
@@ -101,21 +101,15 @@ export const TeamPage: React.FC = () => {
     });
   }, [state, todayISO]);
 
-  const teamTotals = useMemo(() => {
-    const activeCount = state.staff.filter((s) => s.isActive).length;
-    const todayShoots = staffMetrics.reduce((sum, s) => sum + s.activity.todayCount, 0);
-    const totalRevenuePaise = staffMetrics.reduce((sum, s) => sum + s.activity.revenuePaise, 0);
-    const totalPendingPaise = staffMetrics.reduce((sum, s) => sum + s.activity.pendingPaise, 0);
-    return {
-      activeCount,
-      totalCount: state.staff.length,
-      todayShoots,
-      totalRevenuePaise,
-      totalPendingPaise,
-    };
-  }, [state.staff, staffMetrics]);
+  const selectedDetail = useMemo(
+    () =>
+      selectedStaffId
+        ? staffMetrics.find((item) => item.member.id === selectedStaffId) ?? null
+        : null,
+    [selectedStaffId, staffMetrics]
+  );
 
-  // Dispatch board: Today + Upcoming active shoots ready to assign/reassign
+  // Compact dispatch list: Today + Upcoming shoots
   const dispatchBookings = useMemo(() => {
     return state.bookings
       .filter((b) => b.status !== 'cancelled' && b.shootDate >= todayISO)
@@ -124,7 +118,7 @@ export const TeamPage: React.FC = () => {
           ? a.shootDate.localeCompare(b.shootDate)
           : compareTimeSlots(a.shootTime, b.shootTime)
       )
-      .slice(0, 8);
+      .slice(0, 6);
   }, [state.bookings, todayISO]);
 
   const openAddStaff = () => {
@@ -139,6 +133,7 @@ export const TeamPage: React.FC = () => {
   };
 
   const openEditStaff = (member: StaffMember) => {
+    setSelectedStaffId(null);
     setEditingStaff(member);
     setStaffName(member.name);
     setStaffEmail(member.email);
@@ -183,7 +178,7 @@ export const TeamPage: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Team & Staff"
-        subtitle="Manage staff logins, monitor shoot performance & revenue, and assign hospital shoots."
+        subtitle="Tap any photographer to view full stats, log salary, or edit their account."
         actions={
           <Button onClick={openAddStaff}>
             <Plus className="w-4 h-4" />
@@ -192,286 +187,92 @@ export const TeamPage: React.FC = () => {
         }
       />
 
-      {/* Team Summary Strip */}
-      <section aria-label="Team summary" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <Card className="p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--fg-muted)]">Active Staff</span>
-            <Users className="w-4 h-4 text-[var(--primary)] shrink-0" />
-          </div>
-          <div className="font-heading text-2xl sm:text-3xl text-[var(--fg)] tabular-nums mt-2 leading-none">
-            {teamTotals.activeCount}
-            <span className="text-sm font-sans text-[var(--fg-subtle)] font-normal">
-              {' '}
-              / {teamTotals.totalCount}
-            </span>
-          </div>
-        </Card>
-
-        <Card className="p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--fg-muted)]">Staff Shoots Today</span>
-            <Clock className="w-4 h-4 text-[var(--primary)] shrink-0" />
-          </div>
-          <div className="font-heading text-2xl sm:text-3xl text-[var(--fg)] tabular-nums mt-2 leading-none">
-            {teamTotals.todayShoots}
-          </div>
-        </Card>
-
-        <Card className="p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--fg-muted)]">Staff Revenue</span>
-            <IndianRupee className="w-4 h-4 text-[var(--primary)] shrink-0" />
-          </div>
-          <div className="font-heading text-xl sm:text-3xl text-[var(--primary)] tabular-nums mt-2 leading-none truncate">
-            {formatINR(teamTotals.totalRevenuePaise)}
-          </div>
-        </Card>
-
-        <Card className="p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--fg-muted)]">Pending Balance</span>
-            <Wallet className="w-4 h-4 text-[var(--warning)] shrink-0" />
-          </div>
-          <div className="font-heading text-xl sm:text-3xl text-[var(--warning)] tabular-nums mt-2 leading-none truncate">
-            {formatINR(teamTotals.totalPendingPaise)}
-          </div>
-        </Card>
-      </section>
-
-      {/* Staff Performance Cards */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-heading text-xl text-[var(--fg)]">Staff Accounts &amp; Performance</h2>
-          <span className="text-xs text-[var(--fg-subtle)]">
-            {state.staff.length} member{state.staff.length === 1 ? '' : 's'}
-          </span>
-        </div>
-
-        {staffMetrics.length === 0 ? (
-          <EmptyState
-            icon={<UserCheck className="w-5 h-5" />}
-            title="No staff accounts yet"
-            description="Create login accounts for your hospital photographers so they can add bookings, collect balances, and send WhatsApp updates."
-            action={
-              <Button onClick={openAddStaff}>
-                <Plus className="w-4 h-4" />
-                Add First Staff Member
-              </Button>
-            }
-          />
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {staffMetrics.map(({ member, activity, upcomingAssigned }) => (
-              <Card key={member.id} className="p-5 sm:p-6 space-y-4">
-                {/* Member Header */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-11 w-11 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] font-semibold text-sm flex items-center justify-center shrink-0">
-                      {getInitials(member.name)}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-heading text-lg text-[var(--fg)] leading-snug truncate">
-                          {member.name}
-                        </h3>
-                        <Badge tone={member.isActive ? 'success' : 'neutral'}>
-                          {member.isActive ? 'Active' : 'Disabled'}
-                        </Badge>
-                      </div>
-                      <div className="text-xs text-[var(--fg-muted)] truncate mt-0.5">
-                        {member.email}
-                      </div>
-                    </div>
+      {/* Airy Staff Cards (3 essentials on surface; tap card for full details & actions) */}
+      {staffMetrics.length === 0 ? (
+        <EmptyState
+          icon={<UserCheck className="w-5 h-5" />}
+          title="No staff accounts yet"
+          description="Add login accounts for your photographers so they can book shoots and message families."
+          action={
+            <Button onClick={openAddStaff}>
+              <Plus className="w-4 h-4" />
+              Add First Staff
+            </Button>
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {staffMetrics.map(({ member, activity }) => (
+            <Card
+              key={member.id}
+              onClick={() => setSelectedStaffId(member.id)}
+              className="p-4 sm:p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="h-11 w-11 rounded-full bg-[var(--primary)]/14 text-[var(--primary)] font-semibold text-sm flex items-center justify-center shrink-0">
+                    {getInitials(member.name)}
                   </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-heading text-lg text-[var(--fg)] leading-snug truncate">
+                        {member.name}
+                      </h3>
+                      {!member.isActive && <Badge tone="neutral">Paused</Badge>}
+                    </div>
+                    <div className="text-xs text-[var(--fg-muted)] truncate">{member.email}</div>
+                  </div>
+                </div>
 
+                <div
+                  className="flex items-center gap-1.5 shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <Switch
                     checked={member.isActive}
                     onChange={() => toggleStaffActive(member.id)}
                     aria-label={`Toggle ${member.name} active`}
                   />
                 </div>
+              </div>
 
-                {/* 4-Metric Performance Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-[var(--secondary)]/60 border border-[var(--border-subtle)] text-xs tabular-nums">
-                  <div>
-                    <div className="text-[var(--fg-subtle)]">Today</div>
-                    <div className="text-base font-semibold text-[var(--fg)] mt-0.5">
-                      {activity.todayCount}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--fg-subtle)]">Upcoming</div>
-                    <div className="text-base font-semibold text-[var(--fg)] mt-0.5">
-                      {activity.upcomingCount}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--fg-subtle)]">Completed</div>
-                    <div className="text-base font-semibold text-[var(--success)] mt-0.5">
-                      {activity.completedCount}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--fg-subtle)]">Revenue</div>
-                    <div className="text-sm font-semibold text-[var(--primary)] mt-1 truncate">
-                      {formatINR(activity.revenuePaise)}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Secondary Activity Badges */}
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--fg-muted)]">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)]">
-                    <Calendar className="w-3 h-3 text-[var(--primary)]" />
-                    {activity.assignedCount} active shoot{activity.assignedCount === 1 ? '' : 's'}
+              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[var(--fg-muted)] tabular-nums">
+                  <span className="font-medium text-[var(--fg)]">
+                    {activity.assignedCount} shoot{activity.assignedCount === 1 ? '' : 's'}
                   </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)]">
-                    <Building2 className="w-3 h-3 text-[var(--primary)]" />
-                    {activity.hospitalsCount} hospital{activity.hospitalsCount === 1 ? '' : 's'}
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)]">
-                    <MessageCircle className="w-3 h-3 text-[var(--whatsapp)]" />
-                    {activity.whatsappSentCount} WA sent
-                  </span>
-                  {activity.pendingPaise > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--warning-bg)] text-[var(--warning)] font-medium tabular-nums">
-                      Due {formatINR(activity.pendingPaise)}
+                  {activity.todayCount > 0 && (
+                    <span className="text-[var(--primary)] font-medium">
+                      · {activity.todayCount} today
                     </span>
                   )}
-                  {activity.salaryPaidPaise > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--secondary)] text-[var(--fg)] font-medium tabular-nums">
-                      <Receipt className="w-3 h-3 text-[var(--primary)]" />
-                      Salary paid: {formatINR(activity.salaryPaidPaise)}
-                    </span>
-                  )}
+                  <span>· {formatINR(activity.revenuePaise)}</span>
                 </div>
 
-                {/* Next Assigned Shoots Preview */}
-                {upcomingAssigned.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium text-[var(--fg-subtle)]">
-                      Next assigned shoots
-                    </div>
-                    <div className="space-y-1.5">
-                      {upcomingAssigned.slice(0, 2).map((b) => {
-                        const cust = customerMap.get(b.customerId);
-                        const hosp = hospitalMap.get(b.hospitalId);
-                        return (
-                          <div
-                            key={b.id}
-                            className="px-3 py-2 rounded-xl bg-[var(--bg)]/70 border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="min-w-0 truncate">
-                              <span className="font-medium text-[var(--fg)]">
-                                {cust?.name || 'Customer'}
-                              </span>
-                              <span className="text-[var(--fg-muted)]">
-                                {' '}
-                                · {hosp?.name || 'Hospital'}
-                              </span>
-                            </div>
-                            <span className="text-[11px] font-medium text-[var(--primary)] shrink-0 tabular-nums">
-                              {b.shootDate === todayISO ? 'Today' : formatDateDisplay(b.shootDate)} ·{' '}
-                              {b.shootTime}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+                <span className="inline-flex items-center gap-0.5 text-[var(--primary)] font-medium shrink-0">
+                  Details
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
 
-                {/* Member Actions */}
-                <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => viewStaffBookings(member.id)}
-                    >
-                      View Their Bookings
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => openLogSalaryFlow(member.id)}
-                    >
-                      <Receipt className="w-3.5 h-3.5 text-[var(--primary)]" />
-                      Log Salary
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button variant="outline" size="sm" onClick={() => openEditStaff(member)}>
-                      <Edit3 className="w-3.5 h-3.5" />
-                      Edit
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setResetTarget(member);
-                        setResetPassValue('');
-                        setResetError(null);
-                      }}
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      Reset
-                    </Button>
-                    {confirmRemoveId === member.id ? (
-                      <div className="inline-flex items-center gap-1">
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={() => {
-                            deleteStaff(member.id);
-                            setConfirmRemoveId(null);
-                          }}
-                        >
-                          Confirm
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setConfirmRemoveId(null)}
-                        >
-                          Keep
-                        </Button>
-                      </div>
-                    ) : (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setConfirmRemoveId(member.id)}
-                        className="text-[var(--danger)]"
-                        aria-label={`Remove ${member.name}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </Card>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Quick Shoot Assignment & Dispatch Board */}
-      <section className="space-y-3.5">
+      {/* Compact Assign Upcoming Shoots List */}
+      <section className="space-y-3">
         <div>
-          <h2 className="font-heading text-xl text-[var(--fg)]">Assign Upcoming Shoots</h2>
+          <h2 className="font-heading text-lg sm:text-xl text-[var(--fg)]">
+            Assign Upcoming Shoots
+          </h2>
           <p className="text-xs text-[var(--fg-muted)] mt-0.5">
-            Assigned shoots immediately appear in that staff member&apos;s Today&apos;s Shoots &amp;
-            My Bookings.
+            Assigned shoots appear directly in that photographer&apos;s app.
           </p>
         </div>
 
         {dispatchBookings.length === 0 ? (
           <Card className="p-6 text-center text-sm text-[var(--fg-muted)]">
-            No upcoming shoots scheduled right now.
+            No upcoming shoots to assign right now.
           </Card>
         ) : (
           <Card className="divide-y divide-[var(--border-subtle)] overflow-hidden">
@@ -484,36 +285,34 @@ export const TeamPage: React.FC = () => {
               return (
                 <div
                   key={booking.id}
-                  className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-sm text-[var(--fg)]">
-                        {cust?.name || 'Customer'}
-                        {booking.babyName ? ` · ${booking.babyName}` : ''}
-                      </span>
-                      <span className="text-xs text-[var(--fg-subtle)] tabular-nums">
-                        {booking.bookingCode}
-                      </span>
-                      {isToday && <Badge tone="primary">Today</Badge>}
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--fg)] truncate">
+                      {cust?.name || 'Customer'}
+                      {booking.babyName ? ` · ${booking.babyName}` : ''}
                     </div>
-                    <div className="text-xs text-[var(--fg-muted)] truncate">
-                      {isToday ? 'Today' : formatDateDisplay(booking.shootDate)} at{' '}
-                      {booking.shootTime} · {hosp?.name || 'Hospital'}
+                    <div className="text-xs text-[var(--fg-muted)] truncate mt-0.5">
+                      <span className={isToday ? 'text-[var(--primary)] font-medium' : ''}>
+                        {isToday ? 'Today' : formatDateDisplay(booking.shootDate)} ·{' '}
+                        {booking.shootTime}
+                      </span>
+                      {' · '}
+                      {hosp?.name || 'Hospital'}
                     </div>
                   </div>
 
-                  <div className="w-full sm:w-52 shrink-0">
+                  <div className="w-full sm:w-48 shrink-0">
                     <Select
                       aria-label={`Assign ${booking.bookingCode}`}
                       value={currentOwnerId}
                       onChange={(e) => assignBooking(booking.id, e.target.value)}
                     >
-                      <option value="admin">Admin (Studio Owner)</option>
+                      <option value="admin">Admin</option>
                       {state.staff.map((member) => (
                         <option key={member.id} value={member.id}>
                           {member.name}
-                          {!member.isActive ? ' (Disabled)' : ''}
+                          {!member.isActive ? ' (Paused)' : ''}
                         </option>
                       ))}
                     </Select>
@@ -524,6 +323,186 @@ export const TeamPage: React.FC = () => {
           </Card>
         )}
       </section>
+
+      {/* Staff Detail & Actions Sheet (tapping any staff card) */}
+      <Modal
+        open={Boolean(selectedDetail)}
+        onClose={() => {
+          setSelectedStaffId(null);
+          setConfirmRemoveId(null);
+        }}
+        title={selectedDetail?.member.name || 'Staff Details'}
+        subtitle={selectedDetail?.member.email}
+        size="md"
+        footer={
+          selectedDetail && (
+            <div className="w-full flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {confirmRemoveId === selectedDetail.member.id ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        deleteStaff(selectedDetail.member.id);
+                        setConfirmRemoveId(null);
+                        setSelectedStaffId(null);
+                      }}
+                    >
+                      Confirm Remove
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => setConfirmRemoveId(null)}>
+                      Keep
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setConfirmRemoveId(selectedDetail.member.id)}
+                    className="text-[var(--danger)]"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove
+                  </Button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const target = selectedDetail.member;
+                    setSelectedStaffId(null);
+                    setResetTarget(target);
+                    setResetPassValue('');
+                    setResetError(null);
+                  }}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Reset Password
+                </Button>
+                <Button size="sm" onClick={() => openEditStaff(selectedDetail.member)}>
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit
+                </Button>
+              </div>
+            </div>
+          )
+        }
+      >
+        {selectedDetail && (
+          <div className="space-y-5">
+            {/* Clean 4-stat summary */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 rounded-2xl bg-[var(--secondary)]/60 border border-[var(--border-subtle)] text-xs tabular-nums">
+              <div>
+                <div className="text-[var(--fg-subtle)]">Today</div>
+                <div className="text-base font-semibold text-[var(--fg)] mt-0.5">
+                  {selectedDetail.activity.todayCount}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--fg-subtle)]">Upcoming</div>
+                <div className="text-base font-semibold text-[var(--fg)] mt-0.5">
+                  {selectedDetail.activity.upcomingCount}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--fg-subtle)]">Completed</div>
+                <div className="text-base font-semibold text-[var(--success)] mt-0.5">
+                  {selectedDetail.activity.completedCount}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--fg-subtle)]">Revenue</div>
+                <div className="text-sm font-semibold text-[var(--primary)] mt-1 truncate">
+                  {formatINR(selectedDetail.activity.revenuePaise)}
+                </div>
+              </div>
+            </div>
+
+            {/* Extra activity line */}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--fg-muted)]">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)]">
+                <Building2 className="w-3 h-3 text-[var(--primary)]" />
+                {selectedDetail.activity.hospitalsCount} hospitals added
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)]">
+                <MessageCircle className="w-3 h-3 text-[var(--whatsapp)]" />
+                {selectedDetail.activity.whatsappSentCount} WA sent
+              </span>
+              {selectedDetail.activity.salaryPaidPaise > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] tabular-nums">
+                  <Receipt className="w-3 h-3 text-[var(--primary)]" />
+                  Salary paid: {formatINR(selectedDetail.activity.salaryPaidPaise)}
+                </span>
+              )}
+            </div>
+
+            {/* Primary Actions */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <Button
+                variant="secondary"
+                className="w-full"
+                onClick={() => {
+                  const id = selectedDetail.member.id;
+                  setSelectedStaffId(null);
+                  viewStaffBookings(id);
+                }}
+              >
+                <Calendar className="w-4 h-4 text-[var(--primary)]" />
+                View Bookings
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Button>
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => {
+                  const id = selectedDetail.member.id;
+                  setSelectedStaffId(null);
+                  openLogSalaryFlow(id);
+                }}
+              >
+                <Receipt className="w-4 h-4 text-[var(--primary)]" />
+                Log Monthly Salary
+              </Button>
+            </div>
+
+            {/* Next Assigned Shoots */}
+            {selectedDetail.upcomingAssigned.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-[var(--fg-muted)]">Upcoming Shoots</div>
+                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+                  {selectedDetail.upcomingAssigned.slice(0, 3).map((b) => {
+                    const cust = customerMap.get(b.customerId);
+                    const hosp = hospitalMap.get(b.hospitalId);
+                    return (
+                      <div
+                        key={b.id}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-medium text-[var(--fg)]">
+                            {cust?.name || 'Customer'}
+                          </span>
+                          <span className="text-[var(--fg-muted)]">
+                            {' '}
+                            · {hosp?.name || 'Hospital'}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-medium text-[var(--primary)] shrink-0 tabular-nums">
+                          {b.shootDate === todayISO ? 'Today' : formatDateDisplay(b.shootDate)} ·{' '}
+                          {b.shootTime}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
 
       {/* Add / Edit Staff Modal */}
       <Modal

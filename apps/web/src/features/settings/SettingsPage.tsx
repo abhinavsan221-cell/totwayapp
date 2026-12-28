@@ -104,12 +104,6 @@ const SETTINGS_TABS: Array<{
     icon: <CalendarClock className="w-4 h-4" />,
   },
   {
-    id: 'staff',
-    label: 'Staff Accounts',
-    shortLabel: 'Staff',
-    icon: <Users className="w-4 h-4" />,
-  },
-  {
     id: 'account',
     label: 'Account & Appearance',
     shortLabel: 'Account',

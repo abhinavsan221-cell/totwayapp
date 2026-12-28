@@ -41,6 +41,7 @@ import { ExcelExportModal } from '../../components/shared/ExcelExportModal';
 
 export interface InvoicesPageProps {
   initialTab?: 'invoices' | 'payments';
+  hideTopTabs?: boolean;
 }
 
 type InvoiceStatusFilter = 'all' | 'pending' | 'paid' | 'cancelled';
@@ -512,7 +513,10 @@ const AddPaymentModal: React.FC<AddPaymentModalProps> = ({ open, bookingId, onCl
 /* Main Invoices & Payments Page                                               */
 /* -------------------------------------------------------------------------- */
 
-export const InvoicesPage: React.FC<InvoicesPageProps> = ({ initialTab = 'invoices' }) => {
+export const InvoicesPage: React.FC<InvoicesPageProps> = ({
+  initialTab = 'invoices',
+  hideTopTabs = false,
+}) => {
   const {
     state,
     deletePayment,
@@ -592,17 +596,42 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ initialTab = 'invoic
   return (
     <div className="space-y-6">
       {/* Calm Header */}
-      <div>
-        <h1 className="font-heading text-2xl sm:text-3xl text-[var(--fg)] tracking-tight leading-tight">
-          Invoices &amp; Payments
-        </h1>
-        <p className="text-sm text-[var(--fg-muted)] mt-1">
-          View bills, collect balances, and send payment receipts.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h1 className="font-heading text-2xl sm:text-3xl text-[var(--fg)] tracking-tight leading-tight">
+            {activeTab === 'payments' ? 'Payments & Pending' : 'Invoices'}
+          </h1>
+          <p className="text-sm text-[var(--fg-muted)] mt-1">
+            {activeTab === 'payments'
+              ? 'Collect balances and track received payments.'
+              : 'View, download, and send customer bills.'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <Button
+            variant="secondary"
+            size="md"
+            onClick={() => setExportOpen(true)}
+            className="flex-1 sm:flex-initial"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-[var(--primary)]" />
+            Excel
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => openAddPayment(null)}
+            className="flex-1 sm:flex-initial"
+          >
+            <Plus className="w-4 h-4" />
+            Add Payment
+          </Button>
+        </div>
       </div>
 
-      {/* Top Segmented Switch + Add Payment */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Optional inner switch when rendered standalone */}
+      {!hideTopTabs && (
         <div
           role="tablist"
           aria-label="Invoices and payments"
@@ -643,28 +672,7 @@ export const InvoicesPage: React.FC<InvoicesPageProps> = ({ initialTab = 'invoic
             )}
           </button>
         </div>
-
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <Button
-            variant="secondary"
-            size="md"
-            onClick={() => setExportOpen(true)}
-            className="flex-1 sm:flex-initial"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-[var(--primary)]" />
-            Export Excel
-          </Button>
-          <Button
-            variant="primary"
-            size="lg"
-            onClick={() => openAddPayment(null)}
-            className="flex-1 sm:flex-initial"
-          >
-            <Plus className="w-4 h-4" />
-            Add Payment
-          </Button>
-        </div>
-      </div>
+      )}
 
       {/* ======================== INVOICES TAB ======================== */}
       {activeTab === 'invoices' && (

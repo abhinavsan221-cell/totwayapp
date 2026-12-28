@@ -10,23 +10,20 @@ import {
   ChevronLeft,
   ChevronRight,
   CornerDownLeft,
-  FileText,
+  IndianRupee,
   Info,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
   MessageCircle,
   Moon,
-  Package,
   PanelLeftOpen,
   Phone,
   Plus,
-  Receipt,
   Search,
   Settings,
   Sun,
   User,
-  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -49,20 +46,16 @@ interface NavItemConfig {
 }
 
 const ADMIN_NAV_ITEMS: NavItemConfig[] = [
-  { id: 'dashboard', label: 'Dashboard', mobileTitle: 'Dashboard', icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Home', mobileTitle: 'Home', icon: LayoutDashboard },
   { id: 'bookings', label: 'Bookings', mobileTitle: 'Bookings', icon: CalendarDays },
   { id: 'customers', label: 'Customers', mobileTitle: 'Customers', icon: Users },
-  { id: 'hospitals', label: 'Hospitals', mobileTitle: 'Hospitals', icon: Building2 },
-  { id: 'packages', label: 'Packages', mobileTitle: 'Packages', icon: Package },
-  { id: 'invoices', label: 'Invoices', mobileTitle: 'Invoices', icon: FileText },
-  { id: 'expenses', label: 'Expenses', mobileTitle: 'Expenses', icon: Receipt },
+  { id: 'invoices', label: 'Money', mobileTitle: 'Money', icon: IndianRupee },
   { id: 'whatsapp', label: 'WhatsApp', mobileTitle: 'WhatsApp', icon: MessageCircle },
-  { id: 'team', label: 'Team & Staff', mobileTitle: 'Team & Staff', icon: UserCheck },
-  { id: 'settings', label: 'Settings', mobileTitle: 'Settings', icon: Settings },
+  { id: 'settings', label: 'Studio', mobileTitle: 'Studio', icon: Settings },
 ];
 
 const STAFF_NAV_ITEMS: NavItemConfig[] = [
-  { id: 'dashboard', label: 'Home', mobileTitle: 'Staff Home', icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Home', mobileTitle: 'Home', icon: LayoutDashboard },
   { id: 'bookings', label: 'My Bookings', mobileTitle: 'My Bookings', icon: CalendarDays },
   { id: 'hospitals', label: 'Hospitals', mobileTitle: 'Hospitals', icon: Building2 },
   { id: 'whatsapp', label: 'WhatsApp', mobileTitle: 'WhatsApp', icon: MessageCircle },
@@ -76,20 +69,17 @@ const ADMIN_MORE_SHEET_ITEMS: {
   subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'hospitals', title: 'Hospitals', subtitle: 'Shoots & dates by hospital', icon: Building2 },
-  { id: 'expenses', title: 'Expenses', subtitle: 'Salaries, rent, bills & Excel', icon: Receipt },
-  { id: 'packages', title: 'Packages & Offers', subtitle: 'Rates, discounts & coupons', icon: Package },
   { id: 'whatsapp', title: 'WhatsApp', subtitle: 'Send messages & connect', icon: MessageCircle },
-  { id: 'team', title: 'Team & Staff', subtitle: 'Staff accounts, stats & assign', icon: UserCheck },
-  { id: 'settings', title: 'Settings', subtitle: 'Studio, GST, invoice & slots', icon: Settings },
+  { id: 'settings', title: 'Studio Setup', subtitle: 'Packages, Team & Settings', icon: Settings },
 ];
 
 const SIDEBAR_STORAGE_KEY = 'totway_sidebar_collapsed_v1';
 
-function normalizeNav(nav: NavSection): NavSection {
-  if (nav === 'offers') return 'packages';
-  if (nav === 'payments') return 'invoices';
-  if (nav === 'galleries') return 'customers';
+function normalizeNav(nav: NavSection, isStaff: boolean): NavSection {
+  if (isStaff) return nav;
+  if (nav === 'galleries' || nav === 'hospitals') return 'customers';
+  if (nav === 'payments' || nav === 'expenses') return 'invoices';
+  if (nav === 'packages' || nav === 'offers' || nav === 'team') return 'settings';
   return nav;
 }
 
@@ -542,7 +532,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const navItems = isStaff ? STAFF_NAV_ITEMS : ADMIN_NAV_ITEMS;
-  const currentPrimaryNav = normalizeNav(activeNav);
+  const currentPrimaryNav = normalizeNav(activeNav, isStaff);
   const homeSection = getDefaultSectionForUser(currentUser);
 
   const logoSrc =
@@ -928,7 +918,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                   { id: 'dashboard' as const, label: 'Home', icon: LayoutDashboard },
                   { id: 'bookings' as const, label: 'Bookings', icon: CalendarDays },
                   { id: 'customers' as const, label: 'Customers', icon: Users },
-                  { id: 'invoices' as const, label: 'Invoices', icon: FileText },
+                  { id: 'invoices' as const, label: 'Money', icon: IndianRupee },
                 ]
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -969,8 +959,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </nav>
       </div>
 
-      {/* Mobile Floating "+ New Booking" Button (hidden on Staff Home where hero CTA sits at top) */}
-      {!moreSheetOpen && !searchOpen && !(isStaff && currentPrimaryNav === 'dashboard') && (
+      {/* Mobile Floating "+ New Booking" Button (hidden on Home where hero CTA sits at top) */}
+      {!moreSheetOpen && !searchOpen && currentPrimaryNav !== 'dashboard' && (
         <button
           type="button"
           onClick={() => openNewBookingModal()}

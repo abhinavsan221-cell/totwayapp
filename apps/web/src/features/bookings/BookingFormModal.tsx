@@ -137,6 +137,7 @@ export const BookingFormModal: React.FC = () => {
 
   // Step 3: Package, Offer & Advance
   const [packageId, setPackageId] = useState('');
+  const [showCustomerExtras, setShowCustomerExtras] = useState(false);
   const [showPricingExtras, setShowPricingExtras] = useState(false);
   const [offerId, setOfferId] = useState('');
   const [customOverrideRupees, setCustomOverrideRupees] = useState('');
@@ -159,6 +160,7 @@ export const BookingFormModal: React.FC = () => {
     setStep(1);
     setCreatedResult(null);
     setFormError(null);
+    setShowCustomerExtras(false);
     setShowPricingExtras(false);
     setPostSaveDriveUrl('');
     setPostSaveDriveSaved(false);
@@ -1027,27 +1029,7 @@ export const BookingFormModal: React.FC = () => {
                       placeholder="e.g. Baby Aarav"
                     />
                   </Field>
-                  <Field label="Email (Optional)">
-                    <Input
-                      type="email"
-                      value={newCustEmail}
-                      onChange={(e) => setNewCustEmail(e.target.value)}
-                      placeholder="name@example.com"
-                    />
-                  </Field>
                 </div>
-
-                <Field
-                  label="External Backup Drive Link (Private — Optional)"
-                  hint="Paste your photo backup folder link here anytime — never shared with clients."
-                >
-                  <Input
-                    type="url"
-                    value={newCustDriveUrl}
-                    onChange={(e) => setNewCustDriveUrl(e.target.value)}
-                    placeholder="https://drive.google.com/drive/folders/..."
-                  />
-                </Field>
 
                 <BabyPhotoUploader
                   value={babyPhotoUrl}
@@ -1055,6 +1037,51 @@ export const BookingFormModal: React.FC = () => {
                   label="Baby Photo (Optional)"
                   compact
                 />
+
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomerExtras((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--primary)] hover:underline cursor-pointer"
+                  >
+                    {showCustomerExtras ? (
+                      <>
+                        <ChevronUp className="w-3.5 h-3.5" />
+                        Hide email &amp; backup Drive link
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="w-3.5 h-3.5" />
+                        Add email or backup Drive link (optional)
+                      </>
+                    )}
+                  </button>
+
+                  {showCustomerExtras && (
+                    <div className="mt-3 p-4 rounded-2xl bg-[var(--secondary)]/50 border border-[var(--border)] space-y-3.5 totway-tab-enter">
+                      <Field label="Email (Optional)">
+                        <Input
+                          type="email"
+                          value={newCustEmail}
+                          onChange={(e) => setNewCustEmail(e.target.value)}
+                          placeholder="name@example.com"
+                        />
+                      </Field>
+
+                      <Field
+                        label="External Backup Drive Link (Private — Optional)"
+                        hint="Paste your photo backup folder link anytime — never shared with clients."
+                      >
+                        <Input
+                          type="url"
+                          value={newCustDriveUrl}
+                          onChange={(e) => setNewCustDriveUrl(e.target.value)}
+                          placeholder="https://drive.google.com/drive/folders/..."
+                        />
+                      </Field>
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="space-y-3">

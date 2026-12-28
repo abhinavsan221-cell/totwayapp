@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   Edit3,
   FileImage,
@@ -93,6 +95,7 @@ export const ExpensesPage: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showBreakdown, setShowBreakdown] = useState(false);
 
   // Add / Edit Expense Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -525,62 +528,45 @@ export const ExpensesPage: React.FC = () => {
         </button>
       </div>
 
-      {/* 4 Clean KPI Cards */}
-      <section aria-label="Expense summary" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {/* 3 Calm Summary Cards (Salaries folded neatly under Paid Expenses) */}
+      <section aria-label="Expense summary" className="grid grid-cols-3 gap-3 sm:gap-4">
         <Card className="p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--fg-muted)]">Paid Expenses</span>
-            <Receipt className="w-4 h-4 text-[var(--primary)] shrink-0" />
+            <span className="text-xs font-medium text-[var(--fg-muted)]">Expenses</span>
+            <Receipt className="w-4 h-4 text-[var(--primary)] hidden sm:block shrink-0" />
           </div>
-          <div className="font-heading text-xl sm:text-3xl text-[var(--fg)] tabular-nums mt-2.5 leading-none truncate">
+          <div className="font-heading text-lg sm:text-3xl text-[var(--fg)] tabular-nums mt-2 leading-none truncate">
             {formatINR(periodMetrics.paidPaise)}
           </div>
-          <p className="text-[11px] text-[var(--fg-subtle)] mt-2">
-            {periodMetrics.paidCount} paid · {periodLabel}
-          </p>
-        </Card>
-
-        <Card className="p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--fg-muted)]">Staff Salaries</span>
-            <User className="w-4 h-4 text-[var(--primary)] shrink-0" />
-          </div>
-          <div className="font-heading text-xl sm:text-3xl text-[var(--fg)] tabular-nums mt-2.5 leading-none truncate">
-            {formatINR(periodMetrics.salariesPaise)}
-          </div>
-          <p className="text-[11px] text-[var(--fg-subtle)] mt-2">
-            {periodMetrics.salariesCount} payroll entr{periodMetrics.salariesCount === 1 ? 'y' : 'ies'}
+          <p className="text-[11px] text-[var(--fg-subtle)] mt-1.5 truncate tabular-nums">
+            Salaries {formatINR(periodMetrics.salariesPaise)}
           </p>
         </Card>
 
         <Card
           className={`p-4 sm:p-5 ${
             periodMetrics.pendingPaise > 0
-              ? 'border-[var(--warning)]/40 bg-[var(--warning-bg)]/40'
+              ? 'border-[var(--warning)]/35 bg-[var(--warning-bg)]/35'
               : ''
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--fg-muted)]">Pending Bills</span>
+            <span className="text-xs font-medium text-[var(--fg-muted)]">Pending</span>
             <AlertCircle
-              className={`w-4 h-4 shrink-0 ${
+              className={`w-4 h-4 hidden sm:block shrink-0 ${
                 periodMetrics.pendingPaise > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'
               }`}
             />
           </div>
           <div
-            className={`font-heading text-xl sm:text-3xl tabular-nums mt-2.5 leading-none truncate ${
+            className={`font-heading text-lg sm:text-3xl tabular-nums mt-2 leading-none truncate ${
               periodMetrics.pendingPaise > 0 ? 'text-[var(--warning)]' : 'text-[var(--fg)]'
             }`}
           >
             {formatINR(periodMetrics.pendingPaise)}
           </div>
-          <p className="text-[11px] text-[var(--fg-subtle)] mt-2">
-            {periodMetrics.pendingCount > 0
-              ? `${periodMetrics.pendingCount} unpaid bill${
-                  periodMetrics.pendingCount === 1 ? '' : 's'
-                }`
-              : 'All bills settled'}
+          <p className="text-[11px] text-[var(--fg-subtle)] mt-1.5 truncate">
+            {periodMetrics.pendingCount > 0 ? `${periodMetrics.pendingCount} unpaid` : 'All paid'}
           </p>
         </Card>
 
@@ -588,82 +574,102 @@ export const ExpensesPage: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-[var(--fg-muted)]">Net Profit</span>
             <TrendingUp
-              className={`w-4 h-4 shrink-0 ${
+              className={`w-4 h-4 hidden sm:block shrink-0 ${
                 periodMetrics.netProfitPaise >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'
               }`}
             />
           </div>
           <div
-            className={`font-heading text-xl sm:text-3xl tabular-nums mt-2.5 leading-none truncate ${
+            className={`font-heading text-lg sm:text-3xl tabular-nums mt-2 leading-none truncate ${
               periodMetrics.netProfitPaise >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'
             }`}
           >
             {periodMetrics.netProfitPaise < 0 ? '−' : ''}
             {formatINR(Math.abs(periodMetrics.netProfitPaise))}
           </div>
-          <p className="text-[11px] text-[var(--fg-subtle)] mt-2 truncate tabular-nums">
-            Collected {formatINR(periodMetrics.collectedRevenuePaise)}
-          </p>
+          <p className="text-[11px] text-[var(--fg-subtle)] mt-1.5 truncate">{periodLabel}</p>
         </Card>
       </section>
 
-      {/* Top Spending Categories Bar Strip */}
+      {/* Collapsible Category Breakdown */}
       {categoryBreakdown.items.length > 0 && (
-        <Card className="p-5 space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-heading text-lg text-[var(--fg)]">Spending by Category</h2>
-            {categoryFilter !== 'all' && (
-              <button
-                type="button"
-                onClick={() => setCategoryFilter('all')}
-                className="text-xs font-medium text-[var(--primary)] hover:underline cursor-pointer"
-              >
-                Clear category filter
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {categoryBreakdown.items.map((item) => {
-              const pct =
-                categoryBreakdown.grandTotal > 0
-                  ? Math.round((item.totalPaise / categoryBreakdown.grandTotal) * 100)
-                  : 0;
-              const isSelected = categoryFilter === item.id;
-              return (
+        <Card className="p-4 sm:p-5">
+          <button
+            type="button"
+            onClick={() => setShowBreakdown((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <h2 className="font-heading text-base sm:text-lg text-[var(--fg)]">
+                Spending by Category
+              </h2>
+              {categoryFilter !== 'all' && <Badge tone="primary">Filtered</Badge>}
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs text-[var(--fg-muted)]">
+              {showBreakdown ? 'Hide' : 'Show'}
+              {showBreakdown ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </span>
+          </button>
+
+          {showBreakdown && (
+            <div className="mt-4 space-y-3 totway-tab-enter">
+              {categoryFilter !== 'all' && (
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() =>
-                    setCategoryFilter((prev) => (prev === item.id ? 'all' : item.id))
-                  }
-                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer space-y-2 ${
-                    isSelected
-                      ? 'bg-[var(--primary)]/10 border-[var(--primary)]'
-                      : 'bg-[var(--secondary)]/45 border-[var(--border-subtle)] hover:border-[var(--primary)]/40'
-                  }`}
+                  onClick={() => setCategoryFilter('all')}
+                  className="text-xs font-medium text-[var(--primary)] hover:underline cursor-pointer"
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-[var(--fg)] truncate">{item.label}</span>
-                    <span className="font-semibold text-[var(--fg)] tabular-nums shrink-0">
-                      {formatINR(item.totalPaise)}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-[var(--border)] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[var(--primary)] transition-all duration-300"
-                      style={{ width: `${Math.max(4, pct)}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-[var(--fg-subtle)] tabular-nums">
-                    <span>
-                      {item.count} item{item.count === 1 ? '' : 's'}
-                    </span>
-                    <span>{pct}%</span>
-                  </div>
+                  Clear category filter
                 </button>
-              );
-            })}
-          </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {categoryBreakdown.items.map((item) => {
+                  const pct =
+                    categoryBreakdown.grandTotal > 0
+                      ? Math.round((item.totalPaise / categoryBreakdown.grandTotal) * 100)
+                      : 0;
+                  const isSelected = categoryFilter === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        setCategoryFilter((prev) => (prev === item.id ? 'all' : item.id))
+                      }
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer space-y-2 ${
+                        isSelected
+                          ? 'bg-[var(--primary)]/10 border-[var(--primary)]'
+                          : 'bg-[var(--secondary)]/45 border-[var(--border-subtle)] hover:border-[var(--primary)]/40'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-medium text-[var(--fg)] truncate">{item.label}</span>
+                        <span className="font-semibold text-[var(--fg)] tabular-nums shrink-0">
+                          {formatINR(item.totalPaise)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-[var(--border)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--primary)] transition-all duration-300"
+                          style={{ width: `${Math.max(4, pct)}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[var(--fg-subtle)] tabular-nums">
+                        <span>
+                          {item.count} item{item.count === 1 ? '' : 's'}
+                        </span>
+                        <span>{pct}%</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </Card>
       )}
 
@@ -872,65 +878,42 @@ export const ExpensesPage: React.FC = () => {
             </div>
           </Card>
 
-          {/* Mobile Stacked Cards */}
+          {/* Airy Mobile Cards (Tap card to edit; 1-tap Mark Paid when pending) */}
           <div className="lg:hidden space-y-3">
             {filteredExpenses.map((exp) => (
-              <Card key={exp.id} className="p-4 space-y-3">
+              <Card
+                key={exp.id}
+                onClick={() => openEditModal(exp)}
+                className="p-4 space-y-2.5"
+              >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-1">
-                    <div className="font-medium text-sm text-[var(--fg)]">{exp.title}</div>
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--fg-muted)]">
-                      <span className="tabular-nums">{formatDateDisplay(exp.expenseDate)}</span>
-                      <span>·</span>
-                      <span>{PAYMENT_METHOD_LABELS[exp.paymentMethod]}</span>
-                      {exp.isRecurringMonthly && (
-                        <Badge tone="neutral" className="text-[10px]">
-                          Monthly
-                        </Badge>
-                      )}
+                  <div className="min-w-0">
+                    <div className="font-medium text-sm text-[var(--fg)] truncate">
+                      {exp.title}
+                    </div>
+                    <div className="text-xs text-[var(--fg-muted)] mt-0.5 truncate">
+                      {exp.categoryLabel} · {formatDateDisplay(exp.expenseDate)}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
                     <div className="font-semibold text-base text-[var(--fg)] tabular-nums">
                       {formatINR(exp.amountPaise)}
                     </div>
-                    <div className="mt-1">
-                      <Badge tone={exp.status === 'paid' ? 'success' : 'warning'}>
-                        {exp.status === 'paid' ? 'Paid' : 'Pending'}
-                      </Badge>
-                    </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge tone="neutral">{exp.categoryLabel}</Badge>
-                  {exp.staffName && (
-                    <Badge tone="primary">
-                      {exp.staffName}
-                      {exp.billingMonth ? ` · ${exp.billingMonth}` : ''}
+                <div
+                  className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center gap-2 text-xs text-[var(--fg-subtle)]">
+                    <Badge tone={exp.status === 'paid' ? 'success' : 'warning'}>
+                      {exp.status === 'paid' ? 'Paid' : 'Pending'}
                     </Badge>
-                  )}
-                  {!exp.staffName && exp.vendorName && (
-                    <span className="text-xs text-[var(--fg-muted)]">{exp.vendorName}</span>
-                  )}
-                </div>
-
-                <div className="pt-2.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {exp.status === 'pending' && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => markExpensePaid(exp.id)}
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[var(--success)]" />
-                        Mark Paid
-                      </Button>
-                    )}
+                    {exp.staffName && <span className="truncate">{exp.staffName}</span>}
                     {exp.receiptPhotoUrl && (
-                      <Button
-                        variant="outline"
-                        size="sm"
+                      <button
+                        type="button"
                         onClick={() =>
                           setReceiptPreview({
                             photoUrl: exp.receiptPhotoUrl!,
@@ -938,41 +921,24 @@ export const ExpensesPage: React.FC = () => {
                             subtitle: `${formatDateDisplay(exp.expenseDate)} · ${formatINR(exp.amountPaise)}`,
                           })
                         }
+                        className="inline-flex items-center gap-1 text-[var(--primary)] font-medium cursor-pointer"
                       >
-                        <FileImage className="w-3.5 h-3.5 text-[var(--primary)]" />
+                        <FileImage className="w-3.5 h-3.5" />
                         Receipt
-                      </Button>
+                      </button>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <Button variant="outline" size="sm" onClick={() => openEditModal(exp)}>
-                      <Edit3 className="w-3.5 h-3.5" />
-                      Edit
+                  {exp.status === 'pending' && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => markExpensePaid(exp.id)}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[var(--success)]" />
+                      Mark Paid
                     </Button>
-                    {confirmRowDeleteId === exp.id ? (
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        onClick={() => {
-                          deleteExpense(exp.id);
-                          setConfirmRowDeleteId(null);
-                        }}
-                      >
-                        Confirm
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setConfirmRowDeleteId(exp.id)}
-                        className="text-[var(--danger)]"
-                        aria-label="Delete expense"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    )}
-                  </div>
+                  )}
                 </div>
               </Card>
             ))}

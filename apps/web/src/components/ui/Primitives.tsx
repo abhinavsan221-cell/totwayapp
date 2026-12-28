@@ -67,11 +67,61 @@ export const Card: React.FC<{
 }> = ({ children, className = '', onClick }) => (
   <div
     onClick={onClick}
-    className={`totway-card rounded-2xl ${onClick ? 'cursor-pointer transition-all hover:border-[var(--primary)]/50' : ''} ${className}`}
+    className={`totway-card rounded-2xl ${onClick ? 'cursor-pointer transition-all hover:border-[var(--primary)]/45 hover:shadow-sm' : ''} ${className}`}
   >
     {children}
   </div>
 );
+
+export function SegmentedTabs<T extends string>({
+  items,
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  items: Array<{ id: T; label: string; count?: number; icon?: React.ReactNode }>;
+  value: T;
+  onChange: (next: T) => void;
+  ariaLabel?: string;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      className="inline-flex max-w-full overflow-x-auto items-center gap-1 p-1 rounded-2xl bg-[var(--secondary)]/85 border border-[var(--border)]"
+    >
+      {items.map((item) => {
+        const active = item.id === value;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(item.id)}
+            className={`min-h-[38px] px-3.5 sm:px-4 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer ${
+              active
+                ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
+                : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+            }`}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+            {item.count !== undefined && (
+              <span
+                className={`text-[11px] tabular-nums ${
+                  active ? 'text-[var(--primary)] font-semibold' : 'text-[var(--fg-subtle)]'
+                }`}
+              >
+                {item.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export type BadgeTone =
   | 'neutral'
