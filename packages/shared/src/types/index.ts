@@ -160,6 +160,8 @@ export interface Booking {
   offerCodeApplied?: string;
   shootDate: string; // YYYY-MM-DD
   shootTime: string; // e.g. "10:00 AM"
+  /** Optional hospital room / ward / suite number (e.g. "312" or "Suite 4B"). */
+  roomNumber?: string;
   status: BookingStatus;
   babyName?: string;
   babyPhotoUrl?: string;
@@ -214,6 +216,8 @@ export interface InvoiceSnapshot {
   showHospitalOnInvoice: boolean;
   hospitalName: string;
   hospitalAddress: string;
+  /** Optional room / ward number printed next to hospital when entered. */
+  roomNumber?: string;
   bookingCode: string;
   shootDate: string;
   shootTime: string;

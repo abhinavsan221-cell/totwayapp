@@ -34,9 +34,11 @@ import {
   BOOKING_STATUS_META,
   compareTimeSlots,
   formatDateDisplay,
+  formatRoomBadge,
   getTodayISO,
 } from '../../utils/formatters';
 import {
+  canAddHospital,
   canDelete,
   canEditHospital,
   canViewBooking,
@@ -56,6 +58,7 @@ export const HospitalsPage: React.FC = () => {
   } = useStudio();
 
   const showRevenue = canViewHospitalRevenue(currentUser);
+  const allowAddHospital = canAddHospital(currentUser);
   const lastHandledAddSeq = useRef(0);
 
   const todayISO = getTodayISO();
@@ -141,6 +144,7 @@ export const HospitalsPage: React.FC = () => {
   }, [hospitalStats, searchQuery, customerMap]);
 
   const openAddModal = () => {
+    if (!allowAddHospital) return;
     setEditingHospital(null);
     setConfirmDelete(false);
     setName('');
@@ -155,11 +159,15 @@ export const HospitalsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (hospitalAddRequestSeq > 0 && hospitalAddRequestSeq !== lastHandledAddSeq.current) {
+    if (
+      allowAddHospital &&
+      hospitalAddRequestSeq > 0 &&
+      hospitalAddRequestSeq !== lastHandledAddSeq.current
+    ) {
       lastHandledAddSeq.current = hospitalAddRequestSeq;
       openAddModal();
     }
-  }, [hospitalAddRequestSeq]);
+  }, [allowAddHospital, hospitalAddRequestSeq]);
 
   const openEditModal = (hospital: Hospital) => {
     if (!canEditHospital(currentUser, hospital)) return;
@@ -217,13 +225,15 @@ export const HospitalsPage: React.FC = () => {
         subtitle={
           isAdmin
             ? "Track which hospitals you've shot at, shoot dates, and details."
-            : 'Hospital contacts, addresses, shoot counts, and add or edit hospitals you added.'
+            : 'Choose from existing studio hospitals, check contacts & addresses, or schedule a shoot.'
         }
         actions={
-          <Button onClick={openAddModal}>
-            <Plus className="w-4 h-4" />
-            Add Hospital
-          </Button>
+          allowAddHospital ? (
+            <Button onClick={openAddModal}>
+              <Plus className="w-4 h-4" />
+              Add Hospital
+            </Button>
+          ) : undefined
         }
       />
 
@@ -286,12 +296,18 @@ export const HospitalsPage: React.FC = () => {
         <EmptyState
           icon={<Building2 className="w-5 h-5" />}
           title="No hospitals found"
-          description="Add maternity hospitals you visit to keep contacts, notes, and shoot dates organized."
+          description={
+            allowAddHospital
+              ? 'Add maternity hospitals you visit to keep contacts, notes, and shoot dates organized.'
+              : 'Ask your studio Admin to add hospitals to the list.'
+          }
           action={
-            <Button onClick={openAddModal}>
-              <Plus className="w-4 h-4" />
-              Add Hospital
-            </Button>
+            allowAddHospital ? (
+              <Button onClick={openAddModal}>
+                <Plus className="w-4 h-4" />
+                Add Hospital
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -454,6 +470,7 @@ export const HospitalsPage: React.FC = () => {
                                 const pkg = packageMap.get(shoot.packageId);
                                 const inv = invoiceByBookingMap.get(shoot.id);
                                 const stMeta = BOOKING_STATUS_META[shoot.status];
+                                const roomLabel = formatRoomBadge(shoot.roomNumber);
 
                                 return (
                                   <div
@@ -467,6 +484,11 @@ export const HospitalsPage: React.FC = () => {
                                       <span className="text-[var(--primary)] font-medium">
                                         {shoot.shootTime}
                                       </span>
+                                      {roomLabel && (
+                                        <Badge tone="primary" className="text-[10px]">
+                                          {roomLabel}
+                                        </Badge>
+                                      )}
                                       <span className="text-[var(--fg)] font-medium">
                                         {cust?.name || 'Customer'}
                                         {shoot.babyName ? ` (${shoot.babyName})` : ''}

@@ -70,6 +70,19 @@ export function getInitials(name: string): string {
 }
 
 /**
+ * Formats an optional hospital room / suite / ward label cleanly without duplicating "Room".
+ * Examples: "312" -> "Room 312", "Room 312" -> "Room 312", "Suite 4B" -> "Suite 4B".
+ */
+export function formatRoomBadge(roomNumber?: string | null): string | null {
+  const clean = roomNumber?.trim();
+  if (!clean) return null;
+  if (/^(room|rm|suite|ward|bed|cabin|floor)\b/i.test(clean)) {
+    return clean;
+  }
+  return `Room ${clean}`;
+}
+
+/**
  * Parses 12-hour ("09:30 AM", "01:00 PM") or 24-hour ("13:45") time strings
  * into minutes since midnight for accurate chronological sorting.
  */

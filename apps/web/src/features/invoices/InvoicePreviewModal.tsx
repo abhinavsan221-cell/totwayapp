@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeft,
   Building2,
   Calendar,
+  Check,
   Globe,
   Mail,
   MessageCircle,
@@ -13,7 +15,8 @@ import {
 import { formatINR, formatPhoneDisplay } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
 import { Button } from '../../components/ui/Primitives';
-import { formatDateDisplay, PAYMENT_METHOD_LABELS } from '../../utils/formatters';
+import { formatDateDisplay, formatRoomBadge, PAYMENT_METHOD_LABELS } from '../../utils/formatters';
+import { canRecordPaymentFor } from '../../utils/permissions';
 
 const PAYMENT_TYPE_LABELS: Record<'advance' | 'installment' | 'final', string> = {
   advance: 'Advance',
@@ -23,10 +26,13 @@ const PAYMENT_TYPE_LABELS: Record<'advance' | 'installment' | 'final', string> =
 
 export const InvoicePreviewModal: React.FC = () => {
   const {
+    currentUser,
     state,
+    bookingModalOpen,
     previewInvoiceId,
     closeInvoicePreview,
     openWhatsAppComposer,
+    setBookingPaidStatus,
   } = useStudio();
 
   const invoice = useMemo(
@@ -45,13 +51,16 @@ export const InvoicePreviewModal: React.FC = () => {
   useEffect(() => {
     if (!previewInvoiceId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeInvoicePreview();
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        closeInvoicePreview();
+      }
     };
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
       document.body.style.overflow = prevOverflow;
     };
   }, [previewInvoiceId, closeInvoicePreview]);
@@ -61,6 +70,9 @@ export const InvoicePreviewModal: React.FC = () => {
   const { snapshot } = invoice;
   const booking = state.bookings.find((b) => b.id === invoice.bookingId);
   const isCancelled = booking?.status === 'cancelled';
+  const canTogglePaid = Boolean(!isCancelled && booking && canRecordPaymentFor(currentUser, booking));
+  const isPaid = invoice.status === 'paid';
+  const roomLabel = formatRoomBadge(snapshot.roomNumber || booking?.roomNumber);
   const accent = snapshot.accentColor || '#A87C51';
   const logoSrc = snapshot.businessLogoUrl || './assets/totway-logo-dark.png';
   const halfRate = Number((snapshot.gstRate / 2).toFixed(2));
@@ -121,8 +133,19 @@ export const InvoicePreviewModal: React.FC = () => {
       `}</style>
 
       {/* Clean Top Bar (hidden on print) */}
-      <div className="no-print flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 bg-[var(--card)] border-b border-[var(--border)] shrink-0">
+      <div className="no-print flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 py-3 bg-[var(--card)] border-b border-[var(--border)] shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
+          {bookingModalOpen && (
+            <button
+              type="button"
+              onClick={closeInvoicePreview}
+              aria-label="Back to booking"
+              className="h-9 px-2.5 rounded-xl flex items-center gap-1.5 text-xs font-medium text-[var(--fg)] bg-[var(--secondary)] hover:bg-[var(--muted)] border border-[var(--border)] transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+          )}
           <h2 className="font-heading text-lg sm:text-xl text-[var(--fg)] truncate tabular-nums">
             Invoice {invoice.invoiceNumber}
           </h2>
@@ -137,14 +160,49 @@ export const InvoicePreviewModal: React.FC = () => {
             {statusPill.label}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={closeInvoicePreview}
-          aria-label="Close invoice"
-          className="h-9 w-9 rounded-full flex items-center justify-center text-[var(--fg-muted)] hover:bg-[var(--secondary)] hover:text-[var(--fg)] transition-colors cursor-pointer shrink-0"
-        >
-          <X className="w-5 h-5" />
-        </button>
+
+        <div className="flex items-center gap-2.5 ml-auto">
+          {canTogglePaid && (
+            <div
+              role="group"
+              aria-label="Invoice payment status"
+              className="inline-flex items-center rounded-xl bg-[var(--secondary)] border border-[var(--border)] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setBookingPaidStatus(invoice.bookingId, 'paid')}
+                className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                  isPaid
+                    ? 'bg-[var(--success)] text-white shadow-xs'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                {isPaid && <Check className="w-3.5 h-3.5" />}
+                Paid
+              </button>
+              <button
+                type="button"
+                onClick={() => setBookingPaidStatus(invoice.bookingId, 'unpaid')}
+                className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                  !isPaid
+                    ? 'bg-[var(--warning)] text-white shadow-xs'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                Not Paid
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={closeInvoicePreview}
+            aria-label="Close invoice"
+            className="h-9 w-9 rounded-full flex items-center justify-center text-[var(--fg-muted)] hover:bg-[var(--secondary)] hover:text-[var(--fg)] transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       {/* Scrollable A4 Paper Preview */}
@@ -304,7 +362,10 @@ export const InvoicePreviewModal: React.FC = () => {
                   <div className="flex items-start gap-1.5 text-xs text-[#594D46] pt-1">
                     <Building2 className="w-3.5 h-3.5 text-[#8C7F78] shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-medium text-[#190F0A]">{snapshot.hospitalName}</div>
+                      <div className="font-medium text-[#190F0A]">
+                        {snapshot.hospitalName}
+                        {roomLabel ? ` · ${roomLabel}` : ''}
+                      </div>
                       {snapshot.hospitalAddress && (
                         <div className="text-[11px] text-[#6D6059]">
                           {snapshot.hospitalAddress}
@@ -593,18 +654,27 @@ export const InvoicePreviewModal: React.FC = () => {
       </div>
 
       {/* Clean 3-Button Footer (hidden on print) */}
-      <div className="no-print px-4 sm:px-6 py-3.5 bg-[var(--card)] border-t border-[var(--border)] flex flex-wrap items-center justify-end gap-2.5 shrink-0 pb-safe">
+      <div className="no-print px-4 sm:px-6 py-3.5 bg-[var(--card)] border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2.5 shrink-0 pb-safe">
         <Button variant="outline" onClick={closeInvoicePreview}>
-          Close
+          {bookingModalOpen ? (
+            <>
+              <ArrowLeft className="w-4 h-4" />
+              Back to Booking
+            </>
+          ) : (
+            'Close'
+          )}
         </Button>
-        <Button variant="whatsapp" onClick={handleSendWhatsApp}>
-          <MessageCircle className="w-4 h-4" />
-          Send on WhatsApp
-        </Button>
-        <Button variant="primary" onClick={handlePrint}>
-          <Printer className="w-4 h-4" />
-          Download / Print PDF
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="whatsapp" onClick={handleSendWhatsApp}>
+            <MessageCircle className="w-4 h-4" />
+            Send on WhatsApp
+          </Button>
+          <Button variant="primary" onClick={handlePrint}>
+            <Printer className="w-4 h-4" />
+            Download / Print PDF
+          </Button>
+        </div>
       </div>
     </div>
   );

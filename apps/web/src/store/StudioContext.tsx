@@ -33,6 +33,7 @@ import {
 import { formatDateDisplay } from '../utils/formatters';
 import {
   canAccessSection,
+  canAddHospital,
   canAssignBooking,
   canDelete,
   canEditBooking,
@@ -61,6 +62,8 @@ import {
   applyRecordPayment,
   applyRepeatRecurringExpenses,
   applyResetStaffPassword,
+  applyReviseNewBooking,
+  applySetBookingPaidStatus,
   applyToggleStaffActive,
   applyUpdateBooking,
   applyUpdateBookingStatus,
@@ -187,6 +190,15 @@ export interface StudioContextValue {
   deleteOffer: (id: string) => void;
 
   createBooking: (payload: CreateBookingPayload) => { booking: Booking; invoice: Invoice };
+  reviseBooking: (
+    bookingId: string,
+    payload: CreateBookingPayload
+  ) => { booking: Booking; invoice: Invoice };
+  setBookingPaidStatus: (
+    bookingId: string,
+    paidStatus: 'paid' | 'unpaid',
+    paymentMethod?: PaymentMethod
+  ) => { booking: Booking; invoice: Invoice } | null;
   updateBooking: (bookingId: string, patch: Partial<Booking>) => void;
   updateBookingStatus: (bookingId: string, status: BookingStatus) => void;
   assignBooking: (bookingId: string, assigneeId: string) => void;
@@ -489,9 +501,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const openAddHospitalFlow = useCallback(() => {
+    if (!canAddHospital(currentUser)) {
+      notify('Admin only', 'Only Admin can add new hospitals.', 'warning');
+      return;
+    }
     setActiveNav('hospitals');
     setHospitalAddRequestSeq((seq) => seq + 1);
-  }, [setActiveNav]);
+  }, [currentUser, notify, setActiveNav]);
 
   const viewStaffBookings = useCallback(
     (staffId: string) => {
@@ -810,6 +826,63 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         `Invoice ${invoice.invoiceNumber} is ready to view or send on WhatsApp.`
       );
       return { booking, invoice };
+    },
+    [currentUser, notify, state]
+  );
+
+  const reviseBooking = useCallback(
+    (
+      bookingId: string,
+      payload: CreateBookingPayload
+    ): { booking: Booking; invoice: Invoice } => {
+      const now = new Date().toISOString();
+      const { state: nextState, booking, invoice } = applyReviseNewBooking(
+        state,
+        bookingId,
+        payload,
+        now,
+        makeId,
+        currentUser
+      );
+      setState(nextState);
+      notify(
+        `Booking ${booking.bookingCode} updated`,
+        `Invoice ${invoice.invoiceNumber} refreshed (${booking.paymentStatus === 'paid' ? 'Paid' : 'Not Paid'}).`
+      );
+      return { booking, invoice };
+    },
+    [currentUser, notify, state]
+  );
+
+  const setBookingPaidStatus = useCallback(
+    (
+      bookingId: string,
+      paidStatus: 'paid' | 'unpaid',
+      paymentMethod: PaymentMethod = 'upi'
+    ): { booking: Booking; invoice: Invoice } | null => {
+      const target = state.bookings.find((b) => b.id === bookingId);
+      if (!canRecordPaymentFor(currentUser, target)) {
+        notify('Access restricted', 'You can only update payment status on your own bookings.', 'warning');
+        return null;
+      }
+      const now = new Date().toISOString();
+      const res = applySetBookingPaidStatus(
+        state,
+        bookingId,
+        paidStatus,
+        paymentMethod,
+        now,
+        makeId,
+        currentUser
+      );
+      if (!res.booking || !res.invoice) return null;
+      setState(res.state);
+      notify(
+        paidStatus === 'paid' ? 'Marked as Paid' : 'Marked as Not Paid',
+        `Invoice ${res.invoice.invoiceNumber} is now ${paidStatus === 'paid' ? 'Paid' : 'Unpaid'}.`,
+        paidStatus === 'paid' ? 'success' : 'info'
+      );
+      return { booking: res.booking, invoice: res.invoice };
     },
     [currentUser, notify, state]
   );
@@ -1256,6 +1329,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       upsertOffer,
       deleteOffer,
       createBooking,
+      reviseBooking,
+      setBookingPaidStatus,
       updateBooking,
       updateBookingStatus,
       assignBooking,
@@ -1326,6 +1401,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       upsertOffer,
       deleteOffer,
       createBooking,
+      reviseBooking,
+      setBookingPaidStatus,
       updateBooking,
       updateBookingStatus,
       assignBooking,

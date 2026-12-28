@@ -25,6 +25,7 @@ import {
 } from '@totway/shared';
 import {
   allowedBookingPatch,
+  canAddHospital,
   canAssignBooking,
   canDelete,
   canEditBooking,
@@ -58,6 +59,7 @@ export interface CreateBookingPayload {
   customPriceOverridePaise?: number | null;
   shootDate: string;
   shootTime: string;
+  roomNumber?: string;
   babyName?: string;
   babyPhotoUrl?: string;
   driveFolderUrl?: string;
@@ -297,9 +299,8 @@ export function authenticateUser(
 }
 
 /**
- * Pure hospital upsert with ownership guard:
- * - Admin can create or edit any hospital
- * - Staff can create hospitals (stamped with their identity) and edit ONLY hospitals they added
+ * Pure hospital upsert with Admin-only guard:
+ * - Only Admin can add or edit hospitals; Staff selects from existing hospitals.
  */
 export function applyUpsertHospital(
   state: DemoStoreState,
@@ -316,12 +317,12 @@ export function applyUpsertHospital(
 
   if (input.id) {
     const existing = state.hospitals.find((h) => h.id === input.id);
-    if (existing && actorUser && !canEditHospital(actorUser, existing)) {
+    if (actorUser && !canEditHospital(actorUser, existing)) {
       return {
         state,
         hospital: null,
         isNew: false,
-        error: 'You can only edit hospitals you added yourself.',
+        error: 'Only Admin can edit hospitals.',
       };
     }
     const saved: Hospital = {
@@ -343,6 +344,15 @@ export function applyUpsertHospital(
       state: { ...state, hospitals: nextHospitals },
       hospital: saved,
       isNew: !existing,
+    };
+  }
+
+  if (actorUser && !canAddHospital(actorUser)) {
+    return {
+      state,
+      hospital: null,
+      isNew: false,
+      error: 'Only Admin can add new hospitals. Please select an existing hospital.',
     };
   }
 
@@ -424,10 +434,15 @@ export function applyCreateBooking(
   const { settings } = state;
   const actor = getActorIdentity(actorUser);
 
-  // Resolve or create hospital
+  // Resolve or create hospital (Staff may ONLY pick from existing hospitals)
   let hospital = state.hospitals.find((h) => h.id === payload.hospitalId);
   let createdHospital: Hospital | null = null;
   if (!hospital && payload.newHospital) {
+    if (actorUser && !canAddHospital(actorUser)) {
+      throw new Error(
+        'Only Admin can add new hospitals. Please select an existing hospital from the list.'
+      );
+    }
     createdHospital = {
       id: idFactory('hosp'),
       name: payload.newHospital.name.trim(),
@@ -443,6 +458,9 @@ export function applyCreateBooking(
     hospital = createdHospital;
   }
   if (!hospital) {
+    if (actorUser && !canAddHospital(actorUser)) {
+      throw new Error('Please select an existing hospital from the list.');
+    }
     createdHospital = {
       id: idFactory('hosp'),
       name: 'Home / Studio Session',
@@ -547,6 +565,7 @@ export function applyCreateBooking(
     offerCodeApplied: validOffer?.code,
     shootDate: payload.shootDate,
     shootTime: payload.shootTime,
+    roomNumber: payload.roomNumber?.trim() || undefined,
     status: settings.booking.defaultStatus,
     babyName: payload.babyName?.trim() || customer.babyName,
     babyPhotoUrl: payload.babyPhotoUrl || customer.babyPhotoUrl,
@@ -601,6 +620,7 @@ export function applyCreateBooking(
       showHospitalOnInvoice: settings.invoice.showHospitalDetails,
       hospitalName: hospital.name,
       hospitalAddress: `${hospital.address}, ${hospital.areaCity}`,
+      roomNumber: booking.roomNumber,
       bookingCode: booking.bookingCode,
       shootDate: booking.shootDate,
       shootTime: booking.shootTime,
@@ -722,7 +742,10 @@ export function applyUpdateBooking(
   }
 
   const hasSnapshotSyncField =
-    'shootDate' in safePatch || 'shootTime' in safePatch || 'babyName' in safePatch;
+    'shootDate' in safePatch ||
+    'shootTime' in safePatch ||
+    'roomNumber' in safePatch ||
+    'babyName' in safePatch;
 
   const nextBookings = state.bookings.map((b) =>
     b.id === bookingId ? { ...b, ...safePatch, updatedAt: now } : b
@@ -739,6 +762,10 @@ export function applyUpdateBooking(
               safePatch.shootDate !== undefined ? safePatch.shootDate : inv.snapshot.shootDate,
             shootTime:
               safePatch.shootTime !== undefined ? safePatch.shootTime : inv.snapshot.shootTime,
+            roomNumber:
+              'roomNumber' in safePatch
+                ? safePatch.roomNumber?.trim() || undefined
+                : inv.snapshot.roomNumber,
             babyName: 'babyName' in safePatch ? safePatch.babyName : inv.snapshot.babyName,
           },
           updatedAt: now,
@@ -750,6 +777,392 @@ export function applyUpdateBooking(
     ...state,
     bookings: nextBookings,
     invoices: nextInvoices,
+  };
+}
+
+/**
+ * Updates a just-created booking & its existing invoice in place (e.g. when the user
+ * presses Back from Step 4 to edit details, package, room number, or Paid/Not Paid)
+ * without creating a duplicate booking or burning a new booking/invoice sequence number.
+ */
+export function applyReviseNewBooking(
+  state: DemoStoreState,
+  bookingId: string,
+  payload: CreateBookingPayload,
+  now: string = new Date().toISOString(),
+  idFactory: (prefix: string) => string = makeStudioId,
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; booking: Booking; invoice: Invoice } {
+  const existingBooking = state.bookings.find((b) => b.id === bookingId);
+  const existingInvoice = state.invoices.find((inv) => inv.bookingId === bookingId);
+  if (!existingBooking || !existingInvoice) {
+    throw new Error('Booking not found.');
+  }
+  if (actorUser && !canEditBooking(actorUser, existingBooking)) {
+    throw new Error('You can only edit your own bookings.');
+  }
+
+  const { settings } = state;
+  const actor = getActorIdentity(actorUser);
+
+  // Resolve hospital (Staff can ONLY choose existing hospitals)
+  let hospital = state.hospitals.find((h) => h.id === payload.hospitalId);
+  let createdHospital: Hospital | null = null;
+  if (!hospital && payload.newHospital) {
+    if (actorUser && !canAddHospital(actorUser)) {
+      throw new Error(
+        'Only Admin can add new hospitals. Please select an existing hospital from the list.'
+      );
+    }
+    createdHospital = {
+      id: idFactory('hosp'),
+      name: payload.newHospital.name.trim(),
+      address: payload.newHospital.address.trim(),
+      areaCity: payload.newHospital.areaCity.trim() || 'Bengaluru',
+      contactPerson: payload.newHospital.contactPerson?.trim(),
+      contactPhone: payload.newHospital.contactPhone?.trim(),
+      isActive: true,
+      createdById: actor.id,
+      createdByName: actor.name,
+      createdAt: now,
+    };
+    hospital = createdHospital;
+  }
+  if (!hospital) {
+    hospital = state.hospitals.find((h) => h.id === existingBooking.hospitalId);
+  }
+  if (!hospital) {
+    throw new Error('Please select an existing hospital from the list.');
+  }
+
+  // Resolve or update customer in place
+  let nextCustomers = state.customers;
+  let customer: Customer | undefined;
+  if (payload.customerId && payload.newCustomer) {
+    const existingCust = state.customers.find((c) => c.id === payload.customerId);
+    if (existingCust) {
+      const updatedCust: Customer = {
+        ...existingCust,
+        name: payload.newCustomer.name.trim(),
+        whatsappNumber: payload.newCustomer.whatsappNumber.trim(),
+        email: payload.newCustomer.email?.trim() || undefined,
+        babyName: payload.babyName?.trim() || payload.newCustomer.babyName?.trim() || undefined,
+        babyPhotoUrl: payload.babyPhotoUrl ?? existingCust.babyPhotoUrl,
+        primaryHospitalId: hospital.id,
+        driveFolderUrl:
+          payload.driveFolderUrl !== undefined
+            ? payload.driveFolderUrl.trim()
+            : existingCust.driveFolderUrl,
+        updatedAt: now,
+      };
+      customer = updatedCust;
+      nextCustomers = state.customers.map((c) => (c.id === updatedCust.id ? updatedCust : c));
+    }
+  } else if (payload.customerId) {
+    const existingCust = state.customers.find((c) => c.id === payload.customerId);
+    if (existingCust) {
+      const updatedCust: Customer = {
+        ...existingCust,
+        babyPhotoUrl: payload.babyPhotoUrl || existingCust.babyPhotoUrl,
+        babyName: payload.babyName?.trim() || existingCust.babyName,
+        driveFolderUrl: payload.driveFolderUrl?.trim() || existingCust.driveFolderUrl,
+        updatedAt: now,
+      };
+      customer = updatedCust;
+      nextCustomers = state.customers.map((c) => (c.id === updatedCust.id ? updatedCust : c));
+    }
+  } else if (payload.newCustomer) {
+    const createdCust: Customer = {
+      id: idFactory('cust'),
+      name: payload.newCustomer.name.trim(),
+      whatsappNumber: payload.newCustomer.whatsappNumber.trim(),
+      email: payload.newCustomer.email?.trim() || undefined,
+      babyName: payload.babyName?.trim() || payload.newCustomer.babyName?.trim() || undefined,
+      babyPhotoUrl: payload.babyPhotoUrl,
+      primaryHospitalId: hospital.id,
+      driveFolderUrl: payload.driveFolderUrl?.trim() || '',
+      notes: payload.newCustomer.notes?.trim() || undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+    customer = createdCust;
+    nextCustomers = [createdCust, ...state.customers];
+  }
+  if (!customer) {
+    throw new Error('Customer details are required.');
+  }
+
+  const pkg = state.packages.find((p) => p.id === payload.packageId);
+  if (!pkg) {
+    throw new Error('Selected package not found.');
+  }
+
+  const rawOffer = payload.offerId
+    ? state.offers.find((o) => o.id === payload.offerId) ?? null
+    : null;
+  const validOffer =
+    rawOffer &&
+    (rawOffer.id === existingBooking.offerId ||
+      validateOfferForBooking(rawOffer, pkg.id, payload.shootDate).valid)
+      ? rawOffer
+      : null;
+
+  const safeAdvancePaise = Number.isFinite(payload.advancePaymentPaise)
+    ? Math.max(0, Math.round(payload.advancePaymentPaise))
+    : 0;
+
+  const safeCustomOverridePaise =
+    payload.customPriceOverridePaise != null &&
+    Number.isFinite(payload.customPriceOverridePaise) &&
+    payload.customPriceOverridePaise >= 0
+      ? Math.round(payload.customPriceOverridePaise)
+      : null;
+
+  const gstRate = pkg.gstRateOverride ?? settings.gst.defaultRate;
+  const pricing = calculateBookingPricing({
+    originalPricePaise: pkg.originalPricePaise,
+    packageOfferPricePaise: pkg.offerPricePaise,
+    customPriceOverridePaise: safeCustomOverridePaise,
+    offer: validOffer,
+    gstEnabled: settings.gst.enabled,
+    gstRate,
+    gstMode: settings.gst.mode,
+    gstType: settings.gst.type,
+    amountPaidPaise: safeAdvancePaise,
+  });
+
+  let resolvedAssignedId = existingBooking.assignedToId || existingBooking.createdById;
+  let resolvedAssignedName = existingBooking.assignedToName || existingBooking.createdByName;
+  if (actor.role === 'admin' && payload.assignedToId) {
+    if (payload.assignedToId === 'admin') {
+      resolvedAssignedId = 'admin';
+      resolvedAssignedName = 'Admin';
+    } else {
+      const assignedStaff = state.staff.find((s) => s.id === payload.assignedToId);
+      if (assignedStaff) {
+        resolvedAssignedId = assignedStaff.id;
+        resolvedAssignedName = assignedStaff.name;
+      }
+    }
+  }
+
+  const cleanRoom = payload.roomNumber?.trim() || undefined;
+
+  const updatedBooking: Booking = {
+    ...existingBooking,
+    customerId: customer.id,
+    hospitalId: hospital.id,
+    packageId: pkg.id,
+    offerId: validOffer?.id ?? null,
+    offerCodeApplied: validOffer?.code,
+    shootDate: payload.shootDate,
+    shootTime: payload.shootTime,
+    roomNumber: cleanRoom,
+    babyName: payload.babyName?.trim() || customer.babyName,
+    babyPhotoUrl: payload.babyPhotoUrl || customer.babyPhotoUrl,
+    driveFolderUrl:
+      payload.driveFolderUrl !== undefined
+        ? payload.driveFolderUrl.trim()
+        : existingBooking.driveFolderUrl,
+    originalPricePaise: pricing.originalPricePaise,
+    packageOfferPricePaise: pricing.packageOfferPricePaise,
+    customPriceOverridePaise: safeCustomOverridePaise,
+    discountAmountPaise: pricing.totalDiscountPaise,
+    taxableAmountPaise: pricing.taxableAmountPaise,
+    gstEnabled: pricing.gstEnabled,
+    gstMode: pricing.gstMode,
+    gstType: pricing.gstType,
+    gstRate: pricing.gstRate,
+    cgstPaise: pricing.cgstPaise,
+    sgstPaise: pricing.sgstPaise,
+    igstPaise: pricing.igstPaise,
+    finalAmountPaise: pricing.finalAmountPaise,
+    amountPaidPaise: pricing.amountPaidPaise,
+    balanceDuePaise: pricing.balanceDuePaise,
+    paymentStatus: pricing.paymentStatus,
+    notes: payload.notes?.trim() || undefined,
+    assignedToId: resolvedAssignedId,
+    assignedToName: resolvedAssignedName,
+    updatedAt: now,
+  };
+
+  const updatedInvoice: Invoice = {
+    ...existingInvoice,
+    customerId: customer.id,
+    snapshot: {
+      ...existingInvoice.snapshot,
+      customerName: customer.name,
+      customerPhone: customer.whatsappNumber,
+      customerEmail: customer.email,
+      babyName: updatedBooking.babyName,
+      hospitalName: hospital.name,
+      hospitalAddress: `${hospital.address}, ${hospital.areaCity}`,
+      roomNumber: updatedBooking.roomNumber,
+      shootDate: updatedBooking.shootDate,
+      shootTime: updatedBooking.shootTime,
+      packageName: pkg.name,
+      packageDescription: pkg.description,
+      includedServices: [...pkg.includedServices],
+      originalPricePaise: updatedBooking.originalPricePaise,
+      packageOfferPricePaise: updatedBooking.packageOfferPricePaise,
+      customPriceOverridePaise: updatedBooking.customPriceOverridePaise,
+      offerLabel: validOffer?.title,
+      discountAmountPaise: updatedBooking.discountAmountPaise,
+      taxableAmountPaise: updatedBooking.taxableAmountPaise,
+      gstEnabled: updatedBooking.gstEnabled,
+      gstMode: updatedBooking.gstMode,
+      gstType: updatedBooking.gstType,
+      gstRate: updatedBooking.gstRate,
+      cgstPaise: updatedBooking.cgstPaise,
+      sgstPaise: updatedBooking.sgstPaise,
+      igstPaise: updatedBooking.igstPaise,
+      finalAmountPaise: updatedBooking.finalAmountPaise,
+    },
+    finalAmountPaise: updatedBooking.finalAmountPaise,
+    amountPaidPaise: updatedBooking.amountPaidPaise,
+    balanceDuePaise: updatedBooking.balanceDuePaise,
+    status: updatedBooking.paymentStatus,
+    updatedAt: now,
+  };
+
+  // Replace payments for this booking cleanly so Paid / Not Paid matches exact state
+  const otherPayments = state.payments.filter((p) => p.bookingId !== bookingId);
+  const replacementPayments: Payment[] =
+    pricing.amountPaidPaise > 0
+      ? [
+          {
+            id: idFactory('pay'),
+            bookingId: updatedBooking.id,
+            invoiceId: updatedInvoice.id,
+            customerId: customer.id,
+            amountPaise: pricing.amountPaidPaise,
+            paymentMethod: payload.advancePaymentMethod,
+            referenceNo: payload.advanceReferenceNo?.trim() || undefined,
+            paymentType:
+              pricing.amountPaidPaise >= updatedBooking.finalAmountPaise ? 'final' : 'advance',
+            paidAt: now,
+            collectedById: actor.id,
+            collectedByName: actor.name,
+            createdAt: now,
+          },
+        ]
+      : [];
+
+  // Reconcile offer usage counts if the applied offer changed
+  const oldOfferId = existingBooking.offerId ?? null;
+  const newOfferId = validOffer?.id ?? null;
+  const nextOffers =
+    oldOfferId === newOfferId
+      ? state.offers
+      : state.offers.map((o) => {
+          if (o.id === oldOfferId) {
+            return { ...o, currentUses: Math.max(0, o.currentUses - 1) };
+          }
+          if (o.id === newOfferId) {
+            return { ...o, currentUses: o.currentUses + 1 };
+          }
+          return o;
+        });
+
+  const nextState: DemoStoreState = {
+    ...state,
+    hospitals: createdHospital ? [createdHospital, ...state.hospitals] : state.hospitals,
+    customers: nextCustomers,
+    offers: nextOffers,
+    bookings: state.bookings.map((b) => (b.id === bookingId ? updatedBooking : b)),
+    invoices: state.invoices.map((inv) => (inv.id === updatedInvoice.id ? updatedInvoice : inv)),
+    payments: [...replacementPayments, ...otherPayments],
+  };
+
+  return { state: nextState, booking: updatedBooking, invoice: updatedInvoice };
+}
+
+/**
+ * Atomically switches a non-cancelled booking & its invoice between Paid and Not Paid.
+ * Allowed for Admin (all bookings) and Staff (their own/assigned bookings).
+ */
+export function applySetBookingPaidStatus(
+  state: DemoStoreState,
+  bookingId: string,
+  paidStatus: 'paid' | 'unpaid',
+  paymentMethod: PaymentMethod = 'upi',
+  now: string = new Date().toISOString(),
+  idFactory: (prefix: string) => string = makeStudioId,
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; booking: Booking | null; invoice: Invoice | null } {
+  const booking = state.bookings.find((b) => b.id === bookingId);
+  const invoice = state.invoices.find((i) => i.bookingId === bookingId);
+  if (!booking || !invoice || booking.status === 'cancelled') {
+    return { state, booking: null, invoice: null };
+  }
+  if (actorUser && !canRecordPaymentFor(actorUser, booking)) {
+    return { state, booking: null, invoice: null };
+  }
+
+  const actor = getActorIdentity(actorUser);
+  let nextPayments = state.payments;
+
+  if (paidStatus === 'paid') {
+    const existingPaid = state.payments
+      .filter((p) => p.bookingId === bookingId)
+      .reduce((sum, p) => sum + p.amountPaise, 0);
+    const remaining = Math.max(0, booking.finalAmountPaise - existingPaid);
+    if (remaining > 0) {
+      const payment: Payment = {
+        id: idFactory('pay'),
+        bookingId: booking.id,
+        invoiceId: invoice.id,
+        customerId: booking.customerId,
+        amountPaise: remaining,
+        paymentMethod,
+        paymentType: 'final',
+        paidAt: now,
+        collectedById: actor.id,
+        collectedByName: actor.name,
+        createdAt: now,
+      };
+      nextPayments = [payment, ...state.payments];
+    }
+  } else {
+    nextPayments = state.payments.filter((p) => p.bookingId !== bookingId);
+  }
+
+  const totalPaid =
+    paidStatus === 'paid'
+      ? Math.max(
+          booking.finalAmountPaise,
+          nextPayments
+            .filter((p) => p.bookingId === bookingId)
+            .reduce((sum, p) => sum + p.amountPaise, 0)
+        )
+      : 0;
+  const balanceDue = paidStatus === 'paid' ? 0 : booking.finalAmountPaise;
+  const nextStatus = paidStatus === 'paid' ? 'paid' : 'unpaid';
+
+  const updatedBooking: Booking = {
+    ...booking,
+    amountPaidPaise: totalPaid,
+    balanceDuePaise: balanceDue,
+    paymentStatus: nextStatus,
+    updatedAt: now,
+  };
+  const updatedInvoice: Invoice = {
+    ...invoice,
+    amountPaidPaise: totalPaid,
+    balanceDuePaise: balanceDue,
+    status: nextStatus,
+    updatedAt: now,
+  };
+
+  return {
+    booking: updatedBooking,
+    invoice: updatedInvoice,
+    state: {
+      ...state,
+      payments: nextPayments,
+      bookings: state.bookings.map((b) => (b.id === booking.id ? updatedBooking : b)),
+      invoices: state.invoices.map((inv) => (inv.id === invoice.id ? updatedInvoice : inv)),
+    },
   };
 }
 

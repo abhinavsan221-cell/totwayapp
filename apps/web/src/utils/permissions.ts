@@ -46,6 +46,7 @@ export const STAFF_ALLOWED_BOOKING_STATUSES: readonly BookingStatus[] = [
 const STAFF_EDITABLE_BOOKING_KEYS = new Set<keyof Booking>([
   'shootDate',
   'shootTime',
+  'roomNumber',
   'status',
   'babyName',
   'babyPhotoUrl',
@@ -151,13 +152,18 @@ export function allowedBookingPatch(
   return filtered;
 }
 
+/**
+ * Only Admin can add new hospitals to the directory; Staff chooses from existing hospitals.
+ */
+export function canAddHospital(user: SessionUser | null | undefined): boolean {
+  return user?.role === 'admin';
+}
+
 export function canEditHospital(
   user: SessionUser | null | undefined,
-  hospital: Pick<Hospital, 'createdById'>
+  _hospital?: Pick<Hospital, 'createdById'>
 ): boolean {
-  if (!user) return false;
-  if (user.role === 'admin') return true;
-  return hospital.createdById === (user.staffId || user.id);
+  return user?.role === 'admin';
 }
 
 /**

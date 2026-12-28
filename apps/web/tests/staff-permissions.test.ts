@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import staffDashboardSource from '../src/features/dashboard/StaffDashboardPage.tsx?raw';
+import bookingFormSource from '../src/features/bookings/BookingFormModal.tsx?raw';
+import hospitalsPageSource from '../src/features/hospitals/HospitalsPage.tsx?raw';
+import invoicePreviewSource from '../src/features/invoices/InvoicePreviewModal.tsx?raw';
 import {
   createCleanTotwayState,
   createDemoTotwayState,
@@ -10,6 +14,7 @@ import {
 import {
   allowedBookingPatch,
   canAccessSection,
+  canAddHospital,
   canAssignBooking,
   canDelete,
   canEditBooking,
@@ -38,6 +43,8 @@ import {
   applyDeleteStaff,
   applyRecordPayment,
   applyResetStaffPassword,
+  applyReviseNewBooking,
+  applySetBookingPaidStatus,
   applyToggleStaffActive,
   applyUpdateBooking,
   applyUpdateBookingStatus,
@@ -47,6 +54,7 @@ import {
   computeStaffActivity,
   migrateCachedStudioState,
 } from '../src/store/studioLogic';
+import { formatRoomBadge } from '../src/utils/formatters';
 import { buildStudioExcelDatasets } from '../src/utils/exportExcel';
 
 const ADMIN_USER: SessionUser = {
@@ -131,6 +139,7 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
     const maliciousPatch: Partial<Booking> = {
       shootDate: '2026-12-29',
       shootTime: '02:00 PM',
+      roomNumber: '312',
       status: 'cancelled',
       babyName: 'Baby Aarohi',
       notes: 'Updated note',
@@ -148,6 +157,7 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
     expect(staffFiltered).toEqual({
       shootDate: '2026-12-29',
       shootTime: '02:00 PM',
+      roomNumber: '312',
       babyName: 'Baby Aarohi',
       notes: 'Updated note',
       driveFolderUrl: 'https://drive.google.com/drive/folders/1StaffDrive',
@@ -179,8 +189,10 @@ describe('permissions.ts — Single Source of Truth RBAC', () => {
     expect(canRecordPaymentFor(PRIYA_USER, karthikBooking)).toBe(false);
     expect(canRecordPaymentFor(PRIYA_USER, null)).toBe(false);
 
+    expect(canAddHospital(ADMIN_USER)).toBe(true);
+    expect(canAddHospital(PRIYA_USER)).toBe(false);
     expect(canEditHospital(ADMIN_USER, { createdById: 'staff-priya' })).toBe(true);
-    expect(canEditHospital(PRIYA_USER, { createdById: 'staff-priya' })).toBe(true);
+    expect(canEditHospital(PRIYA_USER, { createdById: 'staff-priya' })).toBe(false);
     expect(canEditHospital(PRIYA_USER, { createdById: 'admin' })).toBe(false);
     expect(canEditHospital(PRIYA_USER, { createdById: 'staff-karthik' })).toBe(false);
 
@@ -342,23 +354,45 @@ describe('Booking Assignment, Hospital Balance Collection & Guard Enforcement', 
     expect(canViewBooking(PRIYA_USER, nextBk)).toBe(false);
   });
 
-  it('stamps createdBy & assignedTo, allows Staff balance collection on own bookings, and blocks delete/cancel/other-staff actions', () => {
+  it('stamps createdBy & assignedTo, blocks Staff from adding/editing hospitals, supports roomNumber, and enforces ownership guards', () => {
     const demo = createDemoTotwayState();
 
+    // Staff CANNOT create an inline new hospital during booking creation
+    expect(() =>
+      applyCreateBooking(
+        demo,
+        {
+          customerId: demo.customers[0]!.id,
+          newHospital: {
+            name: 'Aster CMI Hospital',
+            address: 'Hebbal Outer Ring Rd',
+            areaCity: 'Bengaluru',
+          },
+          packageId: demo.packages[1]!.id,
+          shootDate: '2026-12-28',
+          shootTime: '11:00 AM',
+          advancePaymentPaise: 0,
+          advancePaymentMethod: 'upi',
+        },
+        '2026-12-24T10:00:00Z',
+        undefined,
+        PRIYA_USER
+      )
+    ).toThrow(/only admin can add new hospitals/i);
+
+    // Staff chooses an existing hospital and sets an optional roomNumber
+    const existingHosp = demo.hospitals[0]!;
     const createRes = applyCreateBooking(
       demo,
       {
         customerId: demo.customers[0]!.id,
-        newHospital: {
-          name: 'Aster CMI Hospital',
-          address: 'Hebbal Outer Ring Rd',
-          areaCity: 'Bengaluru',
-        },
+        hospitalId: existingHosp.id,
         packageId: demo.packages[1]!.id,
         offerId: demo.offers[0]!.id,
         customPriceOverridePaise: rupeesToPaise(9500),
         shootDate: '2026-12-28',
         shootTime: '11:00 AM',
+        roomNumber: '412',
         babyName: 'Baby Myra',
         driveFolderUrl: 'https://drive.google.com/drive/folders/1StaffMyraBackup',
         advancePaymentPaise: rupeesToPaise(3000),
@@ -375,17 +409,18 @@ describe('Booking Assignment, Hospital Balance Collection & Guard Enforcement', 
     expect(booking.createdById).toBe('staff-priya');
     expect(booking.assignedToId).toBe('staff-priya');
     expect(booking.assignedToName).toBe('Priya Nair');
-    const inlineHosp = state.hospitals.find((h) => h.id === booking.hospitalId)!;
-    expect(inlineHosp.createdById).toBe('staff-priya');
+    expect(booking.roomNumber).toBe('412');
+    expect(invoice.snapshot.roomNumber).toBe('412');
     expect(JSON.stringify(invoice.snapshot)).not.toContain('drive.google.com');
 
-    // Priya CAN edit allowed fields (including quick babyPhotoUrl), while disallowed fields & Cancelled are stripped
+    // Priya CAN edit allowed fields (including roomNumber & babyPhotoUrl), while disallowed fields & Cancelled are stripped
     const origAmount = booking.finalAmountPaise;
     state = applyUpdateBooking(
       state,
       booking.id,
       {
         shootTime: '03:00 PM',
+        roomNumber: 'Suite 5A',
         babyPhotoUrl: 'data:image/jpeg;base64,TESTPHOTO',
         notes: 'Confirmed with nurse station',
         finalAmountPaise: 100,
@@ -396,7 +431,10 @@ describe('Booking Assignment, Hospital Balance Collection & Guard Enforcement', 
       PRIYA_USER
     );
     const updatedOwn = state.bookings.find((b) => b.id === booking.id)!;
+    const syncedInv = state.invoices.find((i) => i.bookingId === booking.id)!;
     expect(updatedOwn.shootTime).toBe('03:00 PM');
+    expect(updatedOwn.roomNumber).toBe('Suite 5A');
+    expect(syncedInv.snapshot.roomNumber).toBe('Suite 5A');
     expect(updatedOwn.babyPhotoUrl).toBe('data:image/jpeg;base64,TESTPHOTO');
     expect(updatedOwn.finalAmountPaise).toBe(origAmount);
     expect(updatedOwn.status).not.toBe('cancelled');
@@ -452,37 +490,183 @@ describe('Booking Assignment, Hospital Balance Collection & Guard Enforcement', 
     // Staff STILL CANNOT delete payments, hospitals, or packages
     const collectedPaymentId = priyaCollect.payment!.id;
     expect(applyDeletePayment(state, collectedPaymentId, undefined, PRIYA_USER)).toBe(state);
-    expect(applyDeleteHospital(state, inlineHosp.id, PRIYA_USER)).toBe(state);
+    expect(applyDeleteHospital(state, existingHosp.id, PRIYA_USER)).toBe(state);
     expect(applyDeletePackage(state, state.packages[0]!.id, PRIYA_USER)).toBe(state);
 
-    // Priya CAN edit her own hospital, but CANNOT edit Admin's hospital
-    const ownHospEdit = applyUpsertHospital(
+    // Staff CANNOT add a new hospital OR edit any hospital (Admin only!)
+    const staffAddHosp = applyUpsertHospital(
       state,
       {
-        id: inlineHosp.id,
-        name: 'Aster CMI Hospital — Maternity Wing',
-        address: inlineHosp.address,
-        areaCity: inlineHosp.areaCity,
+        name: 'Unauthorized Staff Hospital',
+        address: 'Main Rd',
+        areaCity: 'Bengaluru',
         isActive: true,
       },
       PRIYA_USER
     );
-    expect(ownHospEdit.hospital?.name).toBe('Aster CMI Hospital — Maternity Wing');
+    expect(staffAddHosp.hospital).toBeNull();
+    expect(staffAddHosp.error).toMatch(/only admin/i);
 
-    const adminHosp = state.hospitals.find((h) => h.createdById === 'admin')!;
-    const otherHospEdit = applyUpsertHospital(
-      ownHospEdit.state,
+    const priyaCreatedHosp = state.hospitals.find((h) => h.createdById === 'staff-priya')!;
+    const staffEditOwnHosp = applyUpsertHospital(
+      state,
       {
-        id: adminHosp.id,
+        id: priyaCreatedHosp.id,
         name: 'Unauthorized Rename',
-        address: adminHosp.address,
-        areaCity: adminHosp.areaCity,
+        address: priyaCreatedHosp.address,
+        areaCity: priyaCreatedHosp.areaCity,
         isActive: true,
       },
       PRIYA_USER
     );
-    expect(otherHospEdit.hospital).toBeNull();
-    expect(otherHospEdit.error).toBeTruthy();
+    expect(staffEditOwnHosp.hospital).toBeNull();
+    expect(staffEditOwnHosp.error).toMatch(/only admin/i);
+
+    // Admin CAN add and edit hospitals cleanly
+    const adminAddHosp = applyUpsertHospital(
+      state,
+      {
+        name: 'Aster CMI Hospital',
+        address: 'Hebbal Outer Ring Rd',
+        areaCity: 'Bengaluru',
+        isActive: true,
+      },
+      ADMIN_USER
+    );
+    expect(adminAddHosp.hospital?.name).toBe('Aster CMI Hospital');
+    expect(adminAddHosp.isNew).toBe(true);
+  });
+
+  it('supports Paid/Not Paid invoice toggling and Back-to-Edit booking revision without duplicates', () => {
+    const demo = createDemoTotwayState();
+    const initialBookingsCount = demo.bookings.length;
+    const initialCustomersCount = demo.customers.length;
+    const hospA = demo.hospitals[0]!;
+    const hospB = demo.hospitals[1]!;
+    const pkgMini = demo.packages[0]!;
+    const pkgClassic = demo.packages[1]!;
+
+    // 1. Staff creates a new booking marked PAID by default with Room Number 309
+    const paidFirst = applyCreateBooking(
+      demo,
+      {
+        newCustomer: {
+          name: 'Deepak & Swathi Rao',
+          whatsappNumber: '+91 98450 77889',
+          babyName: 'Baby Kiaan',
+        },
+        hospitalId: hospA.id,
+        packageId: pkgMini.id,
+        shootDate: '2026-12-29',
+        shootTime: '11:00 AM',
+        roomNumber: '309',
+        advancePaymentPaise: rupeesToPaise(100000), // full paid
+        advancePaymentMethod: 'upi',
+      },
+      '2026-12-28T09:00:00Z',
+      undefined,
+      PRIYA_USER
+    );
+    expect(paidFirst.booking.paymentStatus).toBe('paid');
+    expect(paidFirst.booking.balanceDuePaise).toBe(0);
+    expect(paidFirst.invoice.status).toBe('paid');
+    expect(paidFirst.booking.roomNumber).toBe('309');
+
+    // 2. Toggle Paid -> Not Paid right on the invoice (for own booking)
+    const toggledUnpaid = applySetBookingPaidStatus(
+      paidFirst.state,
+      paidFirst.booking.id,
+      'unpaid',
+      'upi',
+      '2026-12-28T09:02:00Z',
+      undefined,
+      PRIYA_USER
+    );
+    expect(toggledUnpaid.booking?.paymentStatus).toBe('unpaid');
+    expect(toggledUnpaid.booking?.amountPaidPaise).toBe(0);
+    expect(toggledUnpaid.invoice?.status).toBe('unpaid');
+    expect(
+      toggledUnpaid.state.payments.filter((p) => p.bookingId === paidFirst.booking.id)
+    ).toHaveLength(0);
+
+    // Another staff member CANNOT toggle Priya's invoice Paid/Not Paid
+    const karthikToggle = applySetBookingPaidStatus(
+      toggledUnpaid.state,
+      paidFirst.booking.id,
+      'paid',
+      'cash',
+      '2026-12-28T09:03:00Z',
+      undefined,
+      KARTHIK_USER
+    );
+    expect(karthikToggle.booking).toBeNull();
+    expect(karthikToggle.state).toBe(toggledUnpaid.state);
+
+    // 3. Step Back from Step 4 and revise Room Number, Customer Name, Hospital, Package & Paid status in place
+    const revised = applyReviseNewBooking(
+      toggledUnpaid.state,
+      paidFirst.booking.id,
+      {
+        customerId: paidFirst.booking.customerId,
+        newCustomer: {
+          name: 'Deepak & Swathi Menon',
+          whatsappNumber: '+91 98450 77889',
+          babyName: 'Baby Kiaan',
+        },
+        hospitalId: hospB.id,
+        packageId: pkgClassic.id,
+        shootDate: '2026-12-30',
+        shootTime: '03:00 PM',
+        roomNumber: 'Suite 4B',
+        advancePaymentPaise: rupeesToPaise(50000), // full paid
+        advancePaymentMethod: 'cash',
+      },
+      '2026-12-28T09:05:00Z',
+      undefined,
+      PRIYA_USER
+    );
+
+    // Zero duplicate bookings, zero duplicate customers, same bookingCode & invoiceNumber!
+    expect(revised.state.bookings).toHaveLength(initialBookingsCount + 1);
+    expect(revised.state.customers).toHaveLength(initialCustomersCount + 1);
+    expect(revised.booking.id).toBe(paidFirst.booking.id);
+    expect(revised.booking.bookingCode).toBe(paidFirst.booking.bookingCode);
+    expect(revised.invoice.invoiceNumber).toBe(paidFirst.invoice.invoiceNumber);
+    expect(revised.booking.hospitalId).toBe(hospB.id);
+    expect(revised.booking.roomNumber).toBe('Suite 4B');
+    expect(revised.invoice.snapshot.roomNumber).toBe('Suite 4B');
+    expect(revised.invoice.snapshot.customerName).toBe('Deepak & Swathi Menon');
+    expect(revised.booking.packageId).toBe(pkgClassic.id);
+    expect(revised.booking.paymentStatus).toBe('paid');
+    expect(revised.invoice.status).toBe('paid');
+  });
+
+  it('formats room numbers cleanly and enforces Staff UX simplification invariants in source', () => {
+    expect(formatRoomBadge('312')).toBe('Room 312');
+    expect(formatRoomBadge('Room 312')).toBe('Room 312');
+    expect(formatRoomBadge('Suite 4B')).toBe('Suite 4B');
+    expect(formatRoomBadge('   ')).toBeNull();
+    expect(formatRoomBadge(undefined)).toBeNull();
+
+    // Staff Home must NOT show To Collect, CollectBalanceModal, Add Hospital, or rupee formatINR
+    expect(staffDashboardSource).not.toContain('To Collect');
+    expect(staffDashboardSource).not.toContain('CollectBalanceModal');
+    expect(staffDashboardSource).not.toContain('Add Hospital');
+    expect(staffDashboardSource).not.toContain('formatINR');
+
+    // Booking wizard puts Room Number (Optional) BEFORE Customer Name, defaults to Paid, and has Back to Edit
+    const roomIdx = bookingFormSource.indexOf('Room Number (Optional)');
+    const custIdx = bookingFormSource.indexOf('Customer Name');
+    expect(roomIdx).toBeGreaterThan(-1);
+    expect(custIdx).toBeGreaterThan(roomIdx);
+    expect(bookingFormSource).toContain("useState<'paid' | 'unpaid'>('paid')");
+    expect(bookingFormSource).toContain('Back to Edit');
+    expect(bookingFormSource).toContain('allowAddHospital');
+
+    // HospitalsPage restricts Add Hospital via allowAddHospital; InvoicePreviewModal has Paid / Not Paid switch
+    expect(hospitalsPageSource).toContain('allowAddHospital');
+    expect(invoicePreviewSource).toContain('setBookingPaidStatus');
+    expect(invoicePreviewSource).toContain('Back to Booking');
   });
 });
 
@@ -529,6 +713,7 @@ describe('Cached State Migration & Excel Created By / Assigned To Attribution', 
     const bk101Row = datasets.bookingRows.find((r) => r['Booking ID'] === 'BK101')!;
     expect(bk101Row['Created By']).toBe('Priya Nair');
     expect(bk101Row['Assigned To']).toBe('Priya Nair');
+    expect(bk101Row['Room No']).toBe('312');
 
     expect(datasets.hospitalRows.some((r) => r['Created By'] === 'Priya Nair')).toBe(true);
     expect(datasets.hospitalRows.some((r) => r['Created By'] === 'Admin')).toBe(true);

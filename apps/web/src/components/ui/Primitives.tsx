@@ -3,6 +3,16 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 let openModalCount = 0;
+const modalCloseStack: Array<() => void> = [];
+
+function handleGlobalModalEscape(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return;
+  const topClose = modalCloseStack[modalCloseStack.length - 1];
+  if (topClose) {
+    e.stopPropagation();
+    topClose();
+  }
+}
 
 export type ButtonVariant =
   | 'primary'
@@ -266,14 +276,19 @@ export const Modal: React.FC<{
 }> = ({ open, onClose, title, subtitle, size = 'lg', footer, children }) => {
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
+    const handler = () => onClose();
+    if (modalCloseStack.length === 0) {
+      document.addEventListener('keydown', handleGlobalModalEscape);
+    }
+    modalCloseStack.push(handler);
     openModalCount += 1;
-    document.addEventListener('keydown', onKey);
     document.body.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener('keydown', onKey);
+      const idx = modalCloseStack.lastIndexOf(handler);
+      if (idx !== -1) modalCloseStack.splice(idx, 1);
+      if (modalCloseStack.length === 0) {
+        document.removeEventListener('keydown', handleGlobalModalEscape);
+      }
       openModalCount = Math.max(0, openModalCount - 1);
       if (openModalCount === 0) {
         document.body.style.overflow = '';

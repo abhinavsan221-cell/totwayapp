@@ -414,6 +414,7 @@ function makeSeedBooking(params: {
   customPriceOverridePaise?: number | null;
   shootDate: string;
   shootTime: string;
+  roomNumber?: string;
   status: Booking['status'];
   paymentsInput: Array<{
     id: string;
@@ -454,6 +455,7 @@ function makeSeedBooking(params: {
     offerCodeApplied: params.offer?.code,
     shootDate: params.shootDate,
     shootTime: params.shootTime,
+    roomNumber: params.roomNumber?.trim() || undefined,
     status: params.status,
     babyName: params.customer.babyName,
     babyPhotoUrl: params.customer.babyPhotoUrl,
@@ -509,6 +511,7 @@ function makeSeedBooking(params: {
       showHospitalOnInvoice: DEFAULT_TOTWAY_SETTINGS.invoice.showHospitalDetails,
       hospitalName: params.hospital.name,
       hospitalAddress: `${params.hospital.address}, ${params.hospital.areaCity}`,
+      roomNumber: booking.roomNumber,
       bookingCode: booking.bookingCode,
       shootDate: booking.shootDate,
       shootTime: booking.shootTime,
@@ -729,6 +732,7 @@ export function createDemoTotwayState(): DemoStoreState {
       offer: offWelcome,
       shootDate: getRelativeDate(0),
       shootTime: '11:00 AM',
+      roomNumber: '312',
       status: 'booked',
       paymentsInput: [
         {
@@ -756,6 +760,7 @@ export function createDemoTotwayState(): DemoStoreState {
       offer: offFestive,
       shootDate: getRelativeDate(0),
       shootTime: '03:00 PM',
+      roomNumber: '408',
       status: 'shoot_done',
       paymentsInput: [
         {
@@ -789,6 +794,7 @@ export function createDemoTotwayState(): DemoStoreState {
       pkg: pkgMini!,
       shootDate: getRelativeDate(2),
       shootTime: '09:30 AM',
+      roomNumber: '205',
       status: 'booked',
       paymentsInput: [
         {
@@ -816,6 +822,7 @@ export function createDemoTotwayState(): DemoStoreState {
       pkg: pkgMilestone!,
       shootDate: getRelativeDate(6),
       shootTime: '01:00 PM',
+      roomNumber: '514',
       status: 'booked',
       paymentsInput: [
         {

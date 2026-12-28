@@ -48,6 +48,7 @@ import {
   BOOKING_STATUS_META,
   compareTimeSlots,
   formatDateDisplay,
+  formatRoomBadge,
   getTodayISO,
 } from '../../utils/formatters';
 
@@ -90,6 +91,7 @@ export const BookingsPage: React.FC = () => {
     openWhatsAppComposer,
     updateBooking,
     updateBookingStatus,
+    setBookingPaidStatus,
     assignBooking,
     updateCustomerDriveLink,
   } = useStudio();
@@ -209,6 +211,7 @@ export const BookingsPage: React.FC = () => {
         const pkg = packageMap.get(b.packageId);
         return (
           b.bookingCode.toLowerCase().includes(q) ||
+          (b.roomNumber?.toLowerCase().includes(q) ?? false) ||
           (cust?.name.toLowerCase().includes(q) ?? false) ||
           (cust?.whatsappNumber.toLowerCase().includes(q) ?? false) ||
           (b.babyName?.toLowerCase().includes(q) ?? false) ||
@@ -460,6 +463,7 @@ export const BookingsPage: React.FC = () => {
                         const pkg = packageMap.get(booking.packageId);
                         const inv = invoiceByBookingMap.get(booking.id);
                         const statusMeta = BOOKING_STATUS_META[booking.status];
+                        const roomLabel = formatRoomBadge(booking.roomNumber);
                         const isToday = booking.shootDate === todayISO;
                         const isCancelled = booking.status === 'cancelled';
 
@@ -514,8 +518,15 @@ export const BookingsPage: React.FC = () => {
                               </div>
                             </td>
 
-                            <td className="py-4 px-4 text-xs text-[var(--fg-muted)] max-w-[210px] truncate">
-                              {hospital?.name || inv?.snapshot.hospitalName || 'Hospital'}
+                            <td className="py-4 px-4 text-xs text-[var(--fg-muted)] max-w-[230px]">
+                              <div className="truncate">
+                                {hospital?.name || inv?.snapshot.hospitalName || 'Hospital'}
+                              </div>
+                              {roomLabel && (
+                                <div className="text-[11px] font-medium text-[var(--primary)] mt-0.5">
+                                  {roomLabel}
+                                </div>
+                              )}
                             </td>
 
                             <td className="py-4 px-4 whitespace-nowrap">
@@ -566,6 +577,7 @@ export const BookingsPage: React.FC = () => {
                   const pkg = packageMap.get(booking.packageId);
                   const inv = invoiceByBookingMap.get(booking.id);
                   const statusMeta = BOOKING_STATUS_META[booking.status];
+                  const roomLabel = formatRoomBadge(booking.roomNumber);
                   const isToday = booking.shootDate === todayISO;
                   const isCancelled = booking.status === 'cancelled';
 
@@ -617,8 +629,15 @@ export const BookingsPage: React.FC = () => {
                       </div>
 
                       <div className="space-y-1 text-xs text-[var(--fg-muted)]">
-                        <div className="truncate">
-                          {hospital?.name || inv?.snapshot.hospitalName || 'Hospital'}
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="truncate">
+                            {hospital?.name || inv?.snapshot.hospitalName || 'Hospital'}
+                          </span>
+                          {roomLabel && (
+                            <Badge tone="primary" className="text-[10px]">
+                              {roomLabel}
+                            </Badge>
+                          )}
                         </div>
                         <div className="truncate text-[var(--fg)]">
                           {pkg?.name || inv?.snapshot.packageName || 'Package'}
@@ -827,6 +846,7 @@ export const BookingsPage: React.FC = () => {
                   const hospital = hospitalMap.get(booking.hospitalId);
                   const inv = invoiceByBookingMap.get(booking.id);
                   const statusMeta = BOOKING_STATUS_META[booking.status];
+                  const roomLabel = formatRoomBadge(booking.roomNumber);
 
                   return (
                     <button
@@ -848,6 +868,7 @@ export const BookingsPage: React.FC = () => {
                       </div>
                       <div className="text-xs text-[var(--fg-muted)] truncate">
                         {hospital?.name || inv?.snapshot.hospitalName || 'Hospital'}
+                        {roomLabel ? ` · ${roomLabel}` : ''}
                       </div>
                     </button>
                   );
@@ -885,11 +906,16 @@ export const BookingsPage: React.FC = () => {
                   <div className="text-sm font-medium text-[var(--fg)]">
                     {detailPackage?.name || detailInvoice?.snapshot.packageName || 'Package'}
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--fg-muted)]">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--fg-muted)]">
                     <span className="inline-flex items-center gap-1">
                       <Building2 className="w-3.5 h-3.5 text-[var(--fg-subtle)]" />
                       {detailHospital?.name || detailInvoice?.snapshot.hospitalName || 'Hospital'}
                     </span>
+                    {formatRoomBadge(selectedBooking.roomNumber) && (
+                      <Badge tone="primary" className="text-[10px]">
+                        {formatRoomBadge(selectedBooking.roomNumber)}
+                      </Badge>
+                    )}
                     <span>·</span>
                     <span>
                       {formatDateDisplay(selectedBooking.shootDate)} at {selectedBooking.shootTime}
@@ -955,6 +981,41 @@ export const BookingsPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {/* Quick Paid / Not Paid Toggle */}
+              {selectedBooking.status !== 'cancelled' &&
+                canRecordPaymentFor(currentUser, selectedBooking) && (
+                  <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--fg-muted)]">
+                      Invoice Payment Status
+                    </span>
+                    <div className="inline-flex items-center rounded-xl bg-[var(--secondary)] border border-[var(--border)] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setBookingPaidStatus(selectedBooking.id, 'paid')}
+                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                          selectedBooking.paymentStatus === 'paid'
+                            ? 'bg-[var(--success)] text-white shadow-xs'
+                            : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                        }`}
+                      >
+                        {selectedBooking.paymentStatus === 'paid' && <Check className="w-3.5 h-3.5" />}
+                        Paid
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBookingPaidStatus(selectedBooking.id, 'unpaid')}
+                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                          selectedBooking.paymentStatus !== 'paid'
+                            ? 'bg-[var(--warning)] text-white shadow-xs'
+                            : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                        }`}
+                      >
+                        Not Paid
+                      </button>
+                    </div>
+                  </div>
+                )}
               {/* Admin-Only Staff Assignment Control */}
               {canAssignBooking(currentUser) && (
                 <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">

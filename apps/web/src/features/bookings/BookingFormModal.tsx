@@ -41,10 +41,13 @@ import { BabyPhotoUploader } from '../../components/shared/BabyPhotoUploader';
 import {
   BOOKING_STATUS_META,
   formatDateDisplay,
+  formatRoomBadge,
   getInitials,
   getTodayISO,
 } from '../../utils/formatters';
 import {
+  canAddHospital,
+  canRecordPaymentFor,
   getBookingOwnerId,
   STAFF_ALLOWED_BOOKING_STATUSES,
 } from '../../utils/permissions';
@@ -77,6 +80,7 @@ const SHORT_METHOD_LABELS: Record<PaymentMethod, string> = {
 
 export const BookingFormModal: React.FC = () => {
   const {
+    currentUser,
     isAdmin,
     isStaff,
     state,
@@ -85,6 +89,8 @@ export const BookingFormModal: React.FC = () => {
     bookingModalPreset,
     closeBookingModal,
     createBooking,
+    reviseBooking,
+    setBookingPaidStatus,
     updateBooking,
     assignBooking,
     updateCustomerDriveLink,
@@ -94,6 +100,7 @@ export const BookingFormModal: React.FC = () => {
   } = useStudio();
 
   const { settings, customers, hospitals, packages, offers, bookings } = state;
+  const allowAddHospital = canAddHospital(currentUser);
 
   const activePackages = useMemo(
     () => [...packages].filter((p) => p.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
@@ -110,9 +117,11 @@ export const BookingFormModal: React.FC = () => {
   // Wizard step & feedback
   const [step, setStep] = useState<WizardStep>(1);
   const [createdResult, setCreatedResult] = useState<CreatedBookingSuccess | null>(null);
+  const [createdCustomerId, setCreatedCustomerId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Step 1: Customer
+  // Step 1: Room Number (Optional, first) & Customer
+  const [roomNumber, setRoomNumber] = useState('');
   const [customerMode, setCustomerMode] = useState<'new' | 'existing'>('new');
   const [customerId, setCustomerId] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
@@ -135,13 +144,13 @@ export const BookingFormModal: React.FC = () => {
   const [assignedToId, setAssignedToId] = useState<string>('admin');
   const [notes, setNotes] = useState('');
 
-  // Step 3: Package, Offer & Advance
+  // Step 3: Package, Offer & Paid / Not Paid Status (defaults to Paid)
   const [packageId, setPackageId] = useState('');
   const [showCustomerExtras, setShowCustomerExtras] = useState(false);
   const [showPricingExtras, setShowPricingExtras] = useState(false);
   const [offerId, setOfferId] = useState('');
   const [customOverrideRupees, setCustomOverrideRupees] = useState('');
-  const [advanceRupees, setAdvanceRupees] = useState('');
+  const [paymentChoice, setPaymentChoice] = useState<'paid' | 'unpaid'>('paid');
   const [advanceMethod, setAdvanceMethod] = useState<PaymentMethod>('upi');
 
   // Step 4: Optional Private Drive Link
@@ -152,6 +161,7 @@ export const BookingFormModal: React.FC = () => {
   const [editStatus, setEditStatus] = useState<BookingStatus>('booked');
   const [editBabyName, setEditBabyName] = useState('');
   const [editDriveUrl, setEditDriveUrl] = useState('');
+  const [editPaidChoice, setEditPaidChoice] = useState<'paid' | 'unpaid'>('paid');
 
   // Initialize form whenever modal opens
   useEffect(() => {
@@ -159,6 +169,7 @@ export const BookingFormModal: React.FC = () => {
 
     setStep(1);
     setCreatedResult(null);
+    setCreatedCustomerId(null);
     setFormError(null);
     setShowCustomerExtras(false);
     setShowPricingExtras(false);
@@ -167,6 +178,7 @@ export const BookingFormModal: React.FC = () => {
     setCustomerSearch('');
 
     if (editingBooking) {
+      setRoomNumber(editingBooking.roomNumber || '');
       setShootDate(editingBooking.shootDate);
       const isPreset = settings.booking.timeSlots.includes(editingBooking.shootTime);
       setShootTime(
@@ -177,10 +189,14 @@ export const BookingFormModal: React.FC = () => {
       setEditBabyName(editingBooking.babyName || '');
       setBabyPhotoUrl(editingBooking.babyPhotoUrl);
       setEditDriveUrl(editingBooking.driveFolderUrl || '');
+      setEditPaidChoice(editingBooking.paymentStatus === 'paid' ? 'paid' : 'unpaid');
+      setAdvanceMethod(settings.payments.acceptedMethods[0] || 'upi');
       setAssignedToId(getBookingOwnerId(editingBooking));
       setNotes(editingBooking.notes || '');
       return;
     }
+
+    setRoomNumber('');
 
     // Create mode: default to New Customer unless preset customerId is provided
     const presetCustomer = bookingModalPreset?.customerId
@@ -212,7 +228,7 @@ export const BookingFormModal: React.FC = () => {
         : isValidActiveHospital(presetCustomer?.primaryHospitalId)
           ? presetCustomer!.primaryHospitalId!
           : activeHospitals[0]?.id) || '';
-    setAddingNewHospital(!hasHospitals);
+    setAddingNewHospital(allowAddHospital && !hasHospitals);
     setHospitalId(preferredHospitalId);
     setNewHospName('');
     setNewHospAddress('');
@@ -227,7 +243,7 @@ export const BookingFormModal: React.FC = () => {
     setPackageId(activePackages[0]?.id || packages[0]?.id || '');
     setOfferId('');
     setCustomOverrideRupees('');
-    setAdvanceRupees('');
+    setPaymentChoice('paid');
     setAdvanceMethod(settings.payments.acceptedMethods[0] || 'upi');
     // Only initialize when the modal opens or target booking/preset changes,
     // never when saving a booking mutates customers/hospitals/settings.
@@ -274,16 +290,10 @@ export const BookingFormModal: React.FC = () => {
     return rupeesToPaise(parsed);
   }, [customOverrideRupees]);
 
-  const advancePaise = useMemo(() => {
-    const parsed = Number(advanceRupees);
-    if (!Number.isFinite(parsed) || parsed <= 0) return 0;
-    return rupeesToPaise(parsed);
-  }, [advanceRupees]);
-
   const livePricing = useMemo(() => {
     if (!selectedPackage) return null;
     const gstRate = selectedPackage.gstRateOverride ?? settings.gst.defaultRate;
-    return calculateBookingPricing({
+    const base = calculateBookingPricing({
       originalPricePaise: selectedPackage.originalPricePaise,
       packageOfferPricePaise: selectedPackage.offerPricePaise,
       customPriceOverridePaise: customOverridePaise,
@@ -292,8 +302,15 @@ export const BookingFormModal: React.FC = () => {
       gstRate,
       gstMode: settings.gst.mode,
       gstType: settings.gst.type,
-      amountPaidPaise: advancePaise,
+      amountPaidPaise: 0,
     });
+    const paidPaise = paymentChoice === 'paid' ? base.finalAmountPaise : 0;
+    return {
+      ...base,
+      amountPaidPaise: paidPaise,
+      balanceDuePaise: paymentChoice === 'paid' ? 0 : base.finalAmountPaise,
+      paymentStatus: paymentChoice === 'paid' ? ('paid' as const) : ('unpaid' as const),
+    };
   }, [
     selectedPackage,
     customOverridePaise,
@@ -302,7 +319,7 @@ export const BookingFormModal: React.FC = () => {
     settings.gst.defaultRate,
     settings.gst.mode,
     settings.gst.type,
-    advancePaise,
+    paymentChoice,
   ]);
 
   const filteredCustomers = useMemo(() => {
@@ -351,8 +368,13 @@ export const BookingFormModal: React.FC = () => {
 
   const validateStep2 = (): boolean => {
     setFormError(null);
-    if (addingNewHospital && !newHospName.trim()) {
-      setFormError('Please enter the hospital name.');
+    if (allowAddHospital && addingNewHospital) {
+      if (!newHospName.trim()) {
+        setFormError('Please enter the hospital name.');
+        return false;
+      }
+    } else if (!hospitalId) {
+      setFormError('Please select a hospital from the list.');
       return false;
     }
     if (!shootDate) {
@@ -374,11 +396,21 @@ export const BookingFormModal: React.FC = () => {
     setFormError(null);
     if (step === 2) setStep(1);
     else if (step === 3) setStep(2);
+    else if (step === 4) {
+      // Sync paymentChoice with latest live booking state before stepping back to edit
+      if (createdResult) {
+        const latest = bookings.find((b) => b.id === createdResult.booking.id);
+        if (latest) {
+          setPaymentChoice(latest.paymentStatus === 'paid' ? 'paid' : 'unpaid');
+        }
+      }
+      setStep(3);
+    }
   };
 
   const handleCompleteBooking = () => {
     setFormError(null);
-    if (!selectedPackage) {
+    if (!selectedPackage || !livePricing) {
       setFormError('Please select a photography package.');
       return;
     }
@@ -389,20 +421,21 @@ export const BookingFormModal: React.FC = () => {
         return;
       }
     }
-    if (advanceRupees.trim() !== '') {
-      const parsedAdvance = Number(advanceRupees);
-      if (!Number.isFinite(parsedAdvance) || parsedAdvance < 0) {
-        setFormError('Advance payment cannot be negative.');
-        return;
-      }
-    }
+
+    const useNewHospital = allowAddHospital && addingNewHospital;
+    const paidAmountPaise = paymentChoice === 'paid' ? livePricing.finalAmountPaise : 0;
 
     try {
       const existingCust =
         customerMode === 'existing' ? customers.find((c) => c.id === customerId) : undefined;
 
-      const { booking, invoice } = createBooking({
-        customerId: customerMode === 'existing' ? customerId : undefined,
+      const basePayload = {
+        customerId:
+          customerMode === 'existing'
+            ? customerId
+            : createdResult && createdCustomerId
+              ? createdCustomerId
+              : undefined,
         newCustomer:
           customerMode === 'new'
             ? {
@@ -412,8 +445,8 @@ export const BookingFormModal: React.FC = () => {
                 babyName: newCustBabyName.trim() || undefined,
               }
             : undefined,
-        hospitalId: !addingNewHospital ? hospitalId : undefined,
-        newHospital: addingNewHospital
+        hospitalId: !useNewHospital ? hospitalId : undefined,
+        newHospital: useNewHospital
           ? {
               name: newHospName.trim(),
               address: newHospAddress.trim() || 'Maternity Wing',
@@ -425,6 +458,7 @@ export const BookingFormModal: React.FC = () => {
         customPriceOverridePaise: customOverridePaise,
         shootDate,
         shootTime: effectiveShootTime,
+        roomNumber: roomNumber.trim() || undefined,
         babyName:
           customerMode === 'new'
             ? newCustBabyName.trim() || undefined
@@ -434,17 +468,29 @@ export const BookingFormModal: React.FC = () => {
           customerMode === 'new'
             ? newCustDriveUrl.trim() || undefined
             : existingCust?.driveFolderUrl || undefined,
-        advancePaymentPaise: advancePaise,
+        advancePaymentPaise: paidAmountPaise,
         advancePaymentMethod: advanceMethod,
         assignedToId: isAdmin ? assignedToId : undefined,
         notes: notes.trim() || undefined,
-      });
+      };
+
+      const { booking, invoice } = createdResult
+        ? reviseBooking(createdResult.booking.id, basePayload)
+        : createBooking(basePayload);
+
+      if (customerMode === 'new') {
+        setCreatedCustomerId(booking.customerId);
+      }
+      if (useNewHospital) {
+        setAddingNewHospital(false);
+        setHospitalId(booking.hospitalId);
+      }
 
       const resolvedCustomerName =
         customerMode === 'new' ? newCustName.trim() : existingCust?.name || 'Customer';
-      const resolvedHospitalName = addingNewHospital
+      const resolvedHospitalName = useNewHospital
         ? newHospName.trim()
-        : hospitalMap.get(hospitalId)?.name || 'Hospital / Studio';
+        : hospitalMap.get(booking.hospitalId)?.name || invoice.snapshot.hospitalName || 'Hospital';
 
       setCreatedResult({
         booking,
@@ -479,6 +525,7 @@ export const BookingFormModal: React.FC = () => {
       return;
     }
     updateBooking(editingBooking.id, {
+      roomNumber: roomNumber.trim() || undefined,
       shootDate,
       shootTime: effectiveShootTime,
       status: editStatus,
@@ -487,6 +534,18 @@ export const BookingFormModal: React.FC = () => {
       driveFolderUrl: editDriveUrl.trim(),
       notes: notes.trim() || undefined,
     });
+    if (
+      editingBooking.status !== 'cancelled' &&
+      editStatus !== 'cancelled' &&
+      canRecordPaymentFor(currentUser, editingBooking)
+    ) {
+      const wasPaid = editingBooking.paymentStatus === 'paid';
+      if (editPaidChoice === 'paid' && !wasPaid) {
+        setBookingPaidStatus(editingBooking.id, 'paid', advanceMethod);
+      } else if (editPaidChoice === 'unpaid' && editingBooking.paymentStatus !== 'unpaid') {
+        setBookingPaidStatus(editingBooking.id, 'unpaid', advanceMethod);
+      }
+    }
     if (isAdmin && assignedToId !== getBookingOwnerId(editingBooking)) {
       assignBooking(editingBooking.id, assignedToId);
     }
@@ -556,6 +615,15 @@ export const BookingFormModal: React.FC = () => {
               {formError}
             </div>
           )}
+
+          {/* Room Number (Optional — First) */}
+          <Field label="Room Number (Optional)">
+            <Input
+              value={roomNumber}
+              onChange={(e) => setRoomNumber(e.target.value)}
+              placeholder="e.g. Room 312, Suite 4B"
+            />
+          </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Shoot Date" required>
@@ -633,6 +701,44 @@ export const BookingFormModal: React.FC = () => {
             />
           </Field>
 
+          {editingBooking.status !== 'cancelled' &&
+            editStatus !== 'cancelled' &&
+            canRecordPaymentFor(currentUser, editingBooking) && (
+              <div className="p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-[var(--fg)]">Invoice Payment Status</div>
+                  <div className="text-[11px] text-[var(--fg-muted)]">
+                    Switch between Paid and Not Paid anytime.
+                  </div>
+                </div>
+                <div className="inline-flex items-center rounded-xl bg-[var(--secondary)] border border-[var(--border)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditPaidChoice('paid')}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                      editPaidChoice === 'paid'
+                        ? 'bg-[var(--success)] text-white shadow-xs'
+                        : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                    }`}
+                  >
+                    {editPaidChoice === 'paid' && <Check className="w-3.5 h-3.5" />}
+                    Paid
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditPaidChoice('unpaid')}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                      editPaidChoice === 'unpaid'
+                        ? 'bg-[var(--warning)] text-white shadow-xs'
+                        : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                    }`}
+                  >
+                    Not Paid
+                  </button>
+                </div>
+              </div>
+            )}
+
           {isAdmin && state.staff.length > 0 && (
             <Field label="Assigned Photographer / Staff">
               <Select
@@ -690,10 +796,16 @@ export const BookingFormModal: React.FC = () => {
   }
 
   // =========================================================================
-  // STEP 4: BOOKING SAVED!
+  // STEP 4: BOOKING SAVED! (With Back-to-Edit & Live Paid / Not Paid Switch)
   // =========================================================================
   if (bookingModalOpen && step === 4 && createdResult) {
-    const { booking, invoice, customerName, hospitalName, packageName } = createdResult;
+    const liveBooking =
+      bookings.find((b) => b.id === createdResult.booking.id) ?? createdResult.booking;
+    const liveInvoice =
+      state.invoices.find((inv) => inv.bookingId === liveBooking.id) ?? createdResult.invoice;
+    const { customerName, hospitalName, packageName } = createdResult;
+    const isPaid = liveBooking.paymentStatus === 'paid';
+    const roomLabel = formatRoomBadge(liveBooking.roomNumber);
 
     return (
       <Modal
@@ -702,9 +814,15 @@ export const BookingFormModal: React.FC = () => {
         title="Booking Saved!"
         size="lg"
         footer={
-          <Button variant="primary" onClick={closeBookingModal}>
-            Done
-          </Button>
+          <div className="w-full flex items-center justify-between gap-2">
+            <Button variant="outline" type="button" onClick={handleBack}>
+              <ArrowLeft className="w-4 h-4" />
+              Back to Edit
+            </Button>
+            <Button variant="primary" onClick={closeBookingModal}>
+              Done
+            </Button>
+          </div>
         }
       >
         <div className="py-2 space-y-6 totway-page-enter">
@@ -717,9 +835,10 @@ export const BookingFormModal: React.FC = () => {
               <h3 className="font-heading text-2xl text-[var(--fg)]">{customerName}</h3>
               <p className="text-sm text-[var(--fg-muted)] mt-0.5">
                 {packageName} · {hospitalName}
+                {roomLabel ? ` · ${roomLabel}` : ''}
               </p>
               <p className="text-xs text-[var(--fg-subtle)] mt-1">
-                {formatDateDisplay(booking.shootDate)} at {booking.shootTime}
+                {formatDateDisplay(liveBooking.shootDate)} at {liveBooking.shootTime}
               </p>
             </div>
           </div>
@@ -729,45 +848,91 @@ export const BookingFormModal: React.FC = () => {
             <div className="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]">
               <div className="text-[11px] text-[var(--fg-subtle)]">Booking Code</div>
               <div className="text-sm font-semibold text-[var(--fg)] tabular-nums mt-0.5">
-                {booking.bookingCode}
+                {liveBooking.bookingCode}
               </div>
             </div>
             <div className="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]">
               <div className="text-[11px] text-[var(--fg-subtle)]">Invoice</div>
               <div className="text-sm font-semibold text-[var(--primary)] tabular-nums mt-0.5 truncate">
-                {invoice.invoiceNumber}
+                {liveInvoice.invoiceNumber}
               </div>
             </div>
             <div className="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]">
               <div className="text-[11px] text-[var(--fg-subtle)]">Total</div>
               <div className="text-sm font-semibold text-[var(--fg)] tabular-nums mt-0.5">
-                {formatINR(booking.finalAmountPaise)}
+                {formatINR(liveBooking.finalAmountPaise)}
               </div>
             </div>
             <div className="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]">
-              <div className="text-[11px] text-[var(--fg-subtle)]">Balance Due</div>
+              <div className="text-[11px] text-[var(--fg-subtle)]">Invoice Status</div>
               <div
-                className={`text-sm font-semibold tabular-nums mt-0.5 ${
-                  booking.balanceDuePaise > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'
+                className={`text-sm font-semibold mt-0.5 ${
+                  isPaid ? 'text-[var(--success)]' : 'text-[var(--warning)]'
                 }`}
               >
-                {formatINR(booking.balanceDuePaise)}
+                {isPaid ? 'Paid' : 'Not Paid'}
               </div>
             </div>
           </div>
 
-          {/* Primary Next Actions */}
+          {/* 1-Tap Paid / Not Paid Switch before Sending Invoice */}
+          {canRecordPaymentFor(currentUser, liveBooking) && (
+            <div className="p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-[var(--fg)]">Invoice Payment Status</div>
+                <div className="text-[11px] text-[var(--fg-muted)]">
+                  Confirm Paid or Not Paid before sending on WhatsApp.
+                </div>
+              </div>
+              <div
+                role="group"
+                aria-label="Toggle invoice paid status"
+                className="inline-flex items-center rounded-xl bg-[var(--secondary)] border border-[var(--border)] p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentChoice('paid');
+                    setBookingPaidStatus(liveBooking.id, 'paid', advanceMethod);
+                  }}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                    isPaid
+                      ? 'bg-[var(--success)] text-white shadow-xs'
+                      : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                  }`}
+                >
+                  {isPaid && <Check className="w-3.5 h-3.5" />}
+                  Paid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentChoice('unpaid');
+                    setBookingPaidStatus(liveBooking.id, 'unpaid', advanceMethod);
+                  }}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                    !isPaid
+                      ? 'bg-[var(--warning)] text-white shadow-xs'
+                      : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                  }`}
+                >
+                  Not Paid
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Primary Next Actions (keeps Step 4 open underneath so Back returns right here) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Button
               variant="whatsapp"
               size="lg"
               className="w-full"
               onClick={() => {
-                closeBookingModal();
                 openWhatsAppComposer({
-                  bookingId: booking.id,
-                  customerId: booking.customerId,
-                  eventKey: 'booking_confirmation',
+                  bookingId: liveBooking.id,
+                  customerId: liveBooking.customerId,
+                  eventKey: 'invoice_delivery',
                 });
               }}
             >
@@ -780,8 +945,7 @@ export const BookingFormModal: React.FC = () => {
               size="lg"
               className="w-full"
               onClick={() => {
-                closeBookingModal();
-                openInvoicePreview(invoice.id);
+                openInvoicePreview(liveInvoice.id);
               }}
             >
               <FileText className="w-4 h-4" />
@@ -838,40 +1002,54 @@ export const BookingFormModal: React.FC = () => {
   // NEW BOOKING: 3-STEP WIZARD
   // =========================================================================
   const wizardSteps: Array<{ num: 1 | 2 | 3; label: string; shortLabel: string }> = [
-    { num: 1, label: 'Customer', shortLabel: 'Customer' },
+    { num: 1, label: 'Room & Customer', shortLabel: 'Customer' },
     { num: 2, label: 'Shoot Details', shortLabel: 'Details' },
     { num: 3, label: 'Package & Payment', shortLabel: 'Package' },
   ];
 
+  const isRevising = Boolean(createdResult);
+
   const wizardFooter = (
-    <div className="w-full flex flex-wrap items-center justify-between gap-2">
+    <div className="w-full flex items-center justify-between gap-2">
       {step === 1 ? (
-        <Button variant="outline" type="button" onClick={closeBookingModal}>
-          Cancel
-        </Button>
+        isRevising ? (
+          <Button variant="outline" type="button" onClick={() => setStep(4)} className="shrink-0">
+            <ArrowLeft className="w-4 h-4" />
+            Summary
+          </Button>
+        ) : (
+          <Button variant="outline" type="button" onClick={closeBookingModal} className="shrink-0">
+            Cancel
+          </Button>
+        )
       ) : (
-        <Button variant="outline" type="button" onClick={handleBack}>
+        <Button variant="outline" type="button" onClick={handleBack} className="shrink-0">
           <ArrowLeft className="w-4 h-4" />
           Back
         </Button>
       )}
 
       {step === 1 && (
-        <Button type="button" onClick={handleNext}>
-          Next: Shoot Details
+        <Button type="button" onClick={handleNext} className="shrink-0">
+          <span className="sm:hidden">Next: Details</span>
+          <span className="hidden sm:inline">Next: Shoot Details</span>
           <ArrowRight className="w-4 h-4" />
         </Button>
       )}
       {step === 2 && (
-        <Button type="button" onClick={handleNext}>
-          Next: Package &amp; Price
+        <Button type="button" onClick={handleNext} className="shrink-0">
+          <span className="sm:hidden">Next: Package</span>
+          <span className="hidden sm:inline">Next: Package &amp; Payment</span>
           <ArrowRight className="w-4 h-4" />
         </Button>
       )}
       {step === 3 && (
-        <Button type="button" onClick={handleCompleteBooking} className="px-3.5 sm:px-4">
+        <Button type="button" onClick={handleCompleteBooking} className="shrink-0 px-3.5 sm:px-4">
           <Check className="w-4 h-4" />
-          Save Booking &amp; Create Invoice
+          <span className="sm:hidden">{isRevising ? 'Update Invoice' : 'Save & Invoice'}</span>
+          <span className="hidden sm:inline">
+            {isRevising ? 'Update Booking & Invoice' : 'Save Booking & Create Invoice'}
+          </span>
         </Button>
       )}
     </div>
@@ -881,23 +1059,24 @@ export const BookingFormModal: React.FC = () => {
     <Modal
       open={bookingModalOpen}
       onClose={closeBookingModal}
-      title="New Booking"
+      title={isRevising ? `Edit Booking · ${createdResult?.booking.bookingCode}` : 'New Booking'}
       size="lg"
       footer={wizardFooter}
     >
       <div className="space-y-6">
-        {/* Clean Step Progress Bar */}
+        {/* Clean Step Progress Bar (tap any completed step — or any step while revising — to go back) */}
         <nav aria-label="Booking steps" className="grid grid-cols-3 gap-2">
           {wizardSteps.map((s) => {
             const isCurrent = step === s.num;
             const isDone = step > s.num;
+            const canJump = !isCurrent && (isDone || isRevising);
             return (
               <button
                 key={s.num}
                 type="button"
-                disabled={!isDone}
+                disabled={!canJump}
                 onClick={() => {
-                  if (isDone) {
+                  if (canJump) {
                     setFormError(null);
                     setStep(s.num);
                   }
@@ -905,7 +1084,7 @@ export const BookingFormModal: React.FC = () => {
                 className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition-all min-w-0 ${
                   isCurrent
                     ? 'bg-[var(--primary)]/10 border-[var(--primary)] text-[var(--fg)]'
-                    : isDone
+                    : canJump
                       ? 'bg-[var(--card)] border-[var(--border)] text-[var(--fg)] hover:border-[var(--primary)]/50 cursor-pointer'
                       : 'bg-transparent border-[var(--border-subtle)] text-[var(--fg-subtle)] cursor-default'
                 }`}
@@ -935,10 +1114,23 @@ export const BookingFormModal: React.FC = () => {
         )}
 
         {/* ---------------------------------------------------------------
-            STEP 1: CUSTOMER (New vs Existing first!)
+            STEP 1: ROOM NUMBER (OPTIONAL, FIRST) & CUSTOMER
            --------------------------------------------------------------- */}
         {step === 1 && (
           <div key="wizard-step-1" className="space-y-5 totway-tab-enter">
+            {/* Room Number First (Optional) */}
+            <Field
+              label="Room Number (Optional)"
+              hint="Enter the hospital room or suite number first, or leave blank."
+            >
+              <Input
+                value={roomNumber}
+                onChange={(e) => setRoomNumber(e.target.value)}
+                placeholder="e.g. Room 312, Suite 4B"
+                autoFocus
+              />
+            </Field>
+
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
@@ -1011,7 +1203,6 @@ export const BookingFormModal: React.FC = () => {
                       value={newCustName}
                       onChange={(e) => setNewCustName(e.target.value)}
                       placeholder="e.g. Priya & Karthik Nair"
-                      autoFocus
                     />
                   </Field>
                   <Field label="WhatsApp Number" required>
@@ -1165,14 +1356,14 @@ export const BookingFormModal: React.FC = () => {
            --------------------------------------------------------------- */}
         {step === 2 && (
           <div key="wizard-step-2" className="space-y-5 totway-tab-enter">
-            {/* Hospital Selector or Add New */}
+            {/* Hospital Selector (Staff chooses existing only; Admin can also add new) */}
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-medium tracking-wide text-[var(--fg-muted)] inline-flex items-center gap-1.5">
                   <Building2 className="w-3.5 h-3.5 text-[var(--primary)]" />
                   Hospital / Location
                 </label>
-                {activeHospitals.length > 0 && (
+                {allowAddHospital && activeHospitals.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setAddingNewHospital((prev) => !prev)}
@@ -1190,14 +1381,20 @@ export const BookingFormModal: React.FC = () => {
                 )}
               </div>
 
-              {!addingNewHospital ? (
-                <Select value={hospitalId} onChange={(e) => setHospitalId(e.target.value)}>
-                  {activeHospitals.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.name} — {h.areaCity}
-                    </option>
-                  ))}
-                </Select>
+              {!(allowAddHospital && addingNewHospital) ? (
+                activeHospitals.length > 0 ? (
+                  <Select value={hospitalId} onChange={(e) => setHospitalId(e.target.value)}>
+                    {activeHospitals.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.name} — {h.areaCity}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <div className="p-4 rounded-2xl bg-[var(--warning-bg)] border border-[var(--warning)]/25 text-xs text-[var(--warning)]">
+                    No hospitals available yet. Please ask Admin to add a hospital first.
+                  </div>
+                )
               ) : (
                 <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-3">
                   <Field label="Hospital Name" required>
@@ -1303,7 +1500,7 @@ export const BookingFormModal: React.FC = () => {
                 rows={2}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Room number, wrap colors, or special requests..."
+                placeholder="Wrap colors, discharge timing, or special requests..."
               />
             </Field>
           </div>
@@ -1488,20 +1685,60 @@ export const BookingFormModal: React.FC = () => {
               </div>
             )}
 
-            {/* Advance Payment + Method Pills + Balance Due */}
+            {/* Payment Status: Paid | Not Paid (Paid selected by default) */}
             <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-                <Field label="Advance Paid (₹)">
-                  <Input
-                    type="number"
-                    min={0}
-                    inputMode="numeric"
-                    value={advanceRupees}
-                    onChange={(e) => setAdvanceRupees(e.target.value)}
-                    placeholder="0"
-                  />
-                </Field>
+              <div className="space-y-2">
+                <label className="block text-xs font-medium tracking-wide text-[var(--fg-muted)]">
+                  Payment Status
+                </label>
+                <div
+                  role="group"
+                  aria-label="Select payment status"
+                  className="grid grid-cols-2 gap-2.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setPaymentChoice('paid')}
+                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                      paymentChoice === 'paid'
+                        ? 'bg-[var(--success-bg)] border-[var(--success)] text-[var(--success)] ring-1 ring-[var(--success)]/30'
+                        : 'bg-[var(--secondary)]/45 border-[var(--border)] text-[var(--fg-muted)] hover:border-[var(--primary)]/40 hover:text-[var(--fg)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold">Paid</div>
+                      <div className="text-[11px] opacity-80 truncate">Mark invoice as Paid</div>
+                    </div>
+                    {paymentChoice === 'paid' && (
+                      <span className="h-5 w-5 rounded-full bg-[var(--success)] text-white flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3" />
+                      </span>
+                    )}
+                  </button>
 
+                  <button
+                    type="button"
+                    onClick={() => setPaymentChoice('unpaid')}
+                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                      paymentChoice === 'unpaid'
+                        ? 'bg-[var(--warning-bg)] border-[var(--warning)] text-[var(--warning)] ring-1 ring-[var(--warning)]/30'
+                        : 'bg-[var(--secondary)]/45 border-[var(--border)] text-[var(--fg-muted)] hover:border-[var(--primary)]/40 hover:text-[var(--fg)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold">Not Paid</div>
+                      <div className="text-[11px] opacity-80 truncate">Mark invoice Unpaid</div>
+                    </div>
+                    {paymentChoice === 'unpaid' && (
+                      <span className="h-5 w-5 rounded-full bg-[var(--warning)] text-white flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3" />
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {paymentChoice === 'paid' && (
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium tracking-wide text-[var(--fg-muted)]">
                     Payment Method
@@ -1526,26 +1763,19 @@ export const BookingFormModal: React.FC = () => {
                     })}
                   </div>
                 </div>
-              </div>
+              )}
 
               {livePricing && (
-                <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1 tabular-nums">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-[var(--fg-muted)]">Balance Due</span>
-                    <span
-                      className={`text-base font-bold ${
-                        livePricing.balanceDuePaise > 0
-                          ? 'text-[var(--warning)]'
-                          : 'text-[var(--success)]'
-                      }`}
-                    >
-                      {formatINR(livePricing.balanceDuePaise)}
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 tabular-nums">
+                  <span className="text-xs font-medium text-[var(--fg-muted)]">Invoice Status</span>
+                  {paymentChoice === 'paid' ? (
+                    <span className="text-sm font-semibold text-[var(--success)]">
+                      Paid · {formatINR(livePricing.finalAmountPaise)}
                     </span>
-                  </div>
-                  {advancePaise > livePricing.finalAmountPaise && (
-                    <div className="text-[11px] text-[var(--success)]">
-                      Advance covers full invoice amount — marked as Paid (₹0 balance due).
-                    </div>
+                  ) : (
+                    <span className="text-sm font-semibold text-[var(--warning)]">
+                      Not Paid · {formatINR(livePricing.finalAmountPaise)}
+                    </span>
                   )}
                 </div>
               )}

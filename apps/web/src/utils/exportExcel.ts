@@ -375,6 +375,7 @@ export function buildStudioExcelDatasets(
       'Baby Name': b.babyName || cust?.babyName || '',
       'WhatsApp Number': cust?.whatsappNumber ?? inv?.snapshot.customerPhone ?? '',
       Hospital: hosp?.name ?? inv?.snapshot.hospitalName ?? '—',
+      'Room No': b.roomNumber ?? '',
       'Area / City': hosp?.areaCity ?? '',
       Package: pkg?.name ?? inv?.snapshot.packageName ?? '—',
       'Original Price (INR)': paiseToRupees(b.originalPricePaise),
