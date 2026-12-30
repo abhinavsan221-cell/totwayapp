@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  Camera,
   Eye,
   EyeOff,
   Moon,
@@ -8,7 +9,6 @@ import {
   Shield,
   Sparkles,
   Sun,
-  Users,
 } from 'lucide-react';
 import type { UserRole } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
@@ -117,7 +117,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
           </p>
         </div>
 
-        {/* Calm Sign-In Card with Admin | Staff | Editor Role Selector */}
+        {/* Calm Sign-In Card with Admin | Photographer | Editor Role Selector */}
         <div className="totway-card rounded-3xl p-6 sm:p-8 space-y-6">
           {/* 3-Role Switcher */}
           <div
@@ -130,42 +130,42 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
               role="tab"
               aria-selected={role === 'admin'}
               onClick={() => handleSelectRole('admin')}
-              className={`h-10 rounded-full text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`h-10 px-1.5 rounded-full text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1 transition-all cursor-pointer min-w-0 ${
                 role === 'admin'
                   ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
                   : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
               }`}
             >
-              <Shield className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--primary)] shrink-0" />
-              <span>Admin</span>
+              <Shield className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
+              <span className="truncate">Admin</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={role === 'staff'}
               onClick={() => handleSelectRole('staff')}
-              className={`h-10 rounded-full text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`h-10 px-1.5 rounded-full text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1 transition-all cursor-pointer min-w-0 ${
                 role === 'staff'
                   ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
                   : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
               }`}
             >
-              <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--primary)] shrink-0" />
-              <span>Staff</span>
+              <Camera className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
+              <span className="truncate">Photographer</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={role === 'editor'}
               onClick={() => handleSelectRole('editor')}
-              className={`h-10 rounded-full text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`h-10 px-1.5 rounded-full text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1 transition-all cursor-pointer min-w-0 ${
                 role === 'editor'
                   ? 'bg-[var(--card)] text-[var(--fg)] shadow-xs'
                   : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--primary)] shrink-0" />
-              <span>Editor</span>
+              <Sparkles className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
+              <span className="truncate">Editor</span>
             </button>
           </div>
 
@@ -175,7 +175,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
                 {role === 'admin'
                   ? 'Studio Sign In'
                   : role === 'staff'
-                    ? 'Staff Sign In'
+                    ? 'Photographer Sign In'
                     : 'Editor Sign In'}
               </h1>
               <p className="text-xs text-[var(--fg-muted)]">
@@ -190,7 +190,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
             {role === 'staff' && state.staff.length > 0 && (
               <div className="space-y-1.5">
                 <div className="text-[11px] text-[var(--fg-subtle)] text-center">
-                  Quick fill staff account
+                  Quick fill photographer account
                 </div>
                 <div className="flex flex-wrap justify-center gap-1.5">
                   {state.staff.map((member) => {
@@ -222,7 +222,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
 
             {role === 'staff' && state.staff.length === 0 && (
               <div className="px-3.5 py-2.5 rounded-xl bg-[var(--secondary)]/70 border border-[var(--border)] text-xs text-[var(--fg-muted)] text-center">
-                No staff accounts have been created yet. Ask Admin to add you in Studio → Team.
+                No photographer accounts have been created yet. Ask Admin to add you in Studio → Team.
               </div>
             )}
 
@@ -269,7 +269,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
               <Field
                 label={
                   role === 'staff'
-                    ? 'Staff Email'
+                    ? 'Photographer Email'
                     : role === 'editor'
                       ? 'Editor Email'
                       : 'Email'
@@ -283,7 +283,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={
                     role === 'staff'
-                      ? 'staff@totwaystudios.com'
+                      ? 'photographer@totwaystudios.com'
                       : role === 'editor'
                         ? 'editor@totwaystudios.com'
                         : 'admin@totwaystudios.com'
@@ -325,7 +325,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onReplayIntro }) => {
                   {role === 'admin'
                     ? 'Sign In as Admin'
                     : role === 'staff'
-                      ? 'Sign In as Staff'
+                      ? 'Sign In as Photographer'
                       : 'Sign In as Editor'}
                   <ArrowRight className="w-4 h-4" />
                 </Button>

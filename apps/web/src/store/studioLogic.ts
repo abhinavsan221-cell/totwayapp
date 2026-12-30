@@ -299,25 +299,27 @@ export function authenticateUser(
   const cleanPass = password.trim();
 
   if (!cleanEmail || !cleanPass) {
+    const roleLabel = role === 'staff' ? 'photographer' : role;
     return {
       ok: false,
-      error: `Please enter both ${role} email and password.`,
+      error: `Please enter both ${roleLabel} email and password.`,
     };
   }
 
   if (role === 'staff') {
     const member = state.staff.find((s) => s.email.trim().toLowerCase() === cleanEmail);
     if (!member) {
-      return { ok: false, error: 'Invalid staff email or password.' };
+      return { ok: false, error: 'Invalid photographer email or password.' };
     }
     if (!member.isActive) {
       return {
         ok: false,
-        error: 'This staff account has been disabled by Admin. Please contact your studio admin.',
+        error:
+          'This photographer account has been disabled by Admin. Please contact your studio admin.',
       };
     }
     if (member.password !== cleanPass) {
-      return { ok: false, error: 'Invalid staff email or password.' };
+      return { ok: false, error: 'Invalid photographer email or password.' };
     }
     return {
       ok: true,
