@@ -1095,7 +1095,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return null;
       }
       const now = new Date().toISOString();
-      const res = applySetBookingPaidStatus(
+      const preview = applySetBookingPaidStatus(
         state,
         bookingId,
         paidStatus,
@@ -1104,14 +1104,25 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         makeId,
         currentUser
       );
-      if (!res.booking || !res.invoice) return null;
-      setState(res.state);
+      if (!preview.booking || !preview.invoice) return null;
+      setState(
+        (prev) =>
+          applySetBookingPaidStatus(
+            prev,
+            bookingId,
+            paidStatus,
+            paymentMethod,
+            now,
+            makeId,
+            currentUser
+          ).state
+      );
       notify(
         paidStatus === 'paid' ? 'Marked as Paid' : 'Marked as Not Paid',
-        `Invoice ${res.invoice.invoiceNumber} is now ${paidStatus === 'paid' ? 'Paid' : 'Unpaid'}.`,
+        `Invoice ${preview.invoice.invoiceNumber} is now ${paidStatus === 'paid' ? 'Paid' : 'Unpaid'}.`,
         paidStatus === 'paid' ? 'success' : 'info'
       );
-      return { booking: res.booking, invoice: res.invoice };
+      return { booking: preview.booking, invoice: preview.invoice };
     },
     [currentUser, notify, state]
   );
@@ -1161,10 +1172,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       const now = new Date().toISOString();
-      const res = applyAssignBooking(state, bookingId, assigneeId, now, currentUser);
-      if (!res.assignedName) return;
-      setState(res.state);
-      notify('Booking assigned', `Assigned to ${res.assignedName}.`, 'info');
+      const preview = applyAssignBooking(state, bookingId, assigneeId, now, currentUser);
+      if (!preview.assignedName) return;
+      setState((prev) => applyAssignBooking(prev, bookingId, assigneeId, now, currentUser).state);
+      notify('Booking assigned', `Assigned to ${preview.assignedName}.`, 'info');
     },
     [currentUser, notify, state]
   );

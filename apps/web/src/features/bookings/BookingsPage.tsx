@@ -1,36 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Building2,
   Calendar as CalendarIcon,
-  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
-  CreditCard,
-  Edit3,
-  ExternalLink,
-  FileText,
   IndianRupee,
   List,
-  Lock,
   MessageCircle,
   Phone,
   Plus,
   Search,
   User,
-  UserCheck,
   X,
 } from 'lucide-react';
-import { formatINR, type Booking, type BookingStatus } from '@totway/shared';
+import { formatINR, type Booking } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
 import {
-  canAssignBooking,
   canEditBooking,
   canRecordPaymentFor,
   canViewBooking,
   getBookingOwnerId,
   getBookingOwnerName,
-  STAFF_ALLOWED_BOOKING_STATUSES,
 } from '../../utils/permissions';
 import { CollectBalanceModal } from '../../components/shared/CollectBalanceModal';
 import { QuickBabyPhotoButton } from '../../components/shared/QuickBabyPhotoButton';
@@ -40,7 +30,6 @@ import {
   Card,
   EmptyState,
   Input,
-  Modal,
   PageHeader,
   Select,
 } from '../../components/ui/Primitives';
@@ -53,15 +42,6 @@ import {
 } from '../../utils/formatters';
 
 type BookingFilterTab = 'all' | 'today' | 'upcoming' | 'completed' | 'pending';
-
-const STATUS_OPTIONS: BookingStatus[] = [
-  'booked',
-  'shoot_done',
-  'editing',
-  'delivered',
-  'completed',
-  'cancelled',
-];
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -82,18 +62,12 @@ export const BookingsPage: React.FC = () => {
     currentUser,
     isAdmin,
     isStaff,
-    setActiveNav,
     bookingsStaffFilter,
     setBookingsStaffFilter,
     openNewBookingModal,
     openEditBookingModal,
-    openInvoicePreview,
     openWhatsAppComposer,
     updateBooking,
-    updateBookingStatus,
-    setBookingPaidStatus,
-    assignBooking,
-    updateCustomerDriveLink,
   } = useStudio();
 
   const todayISO = getTodayISO();
@@ -102,11 +76,6 @@ export const BookingsPage: React.FC = () => {
   const [filterTab, setFilterTab] = useState<BookingFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [collectTarget, setCollectTarget] = useState<Booking | null>(null);
-
-  // Booking Details Modal state
-  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
-  const [driveDraft, setDriveDraft] = useState('');
-  const [driveSavedFlash, setDriveSavedFlash] = useState(false);
 
   // Calendar state
   const todayDate = useMemo(() => new Date(), []);
@@ -161,18 +130,6 @@ export const BookingsPage: React.FC = () => {
         getBookingOwnerId(b) === bookingsStaffFilter
     );
   }, [roleScopedBookings, isAdmin, bookingsStaffFilter]);
-
-  const selectedBooking = useMemo(
-    () => (selectedBookingId ? roleScopedBookings.find((b) => b.id === selectedBookingId) ?? null : null),
-    [roleScopedBookings, selectedBookingId]
-  );
-
-  useEffect(() => {
-    if (!selectedBooking) return;
-    const cust = customerMap.get(selectedBooking.customerId);
-    setDriveDraft(selectedBooking.driveFolderUrl || cust?.driveFolderUrl || '');
-    setDriveSavedFlash(false);
-  }, [selectedBooking?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Counts for the 5 clean filter pills
   const tabCounts = useMemo(() => {
@@ -294,22 +251,6 @@ export const BookingsPage: React.FC = () => {
     { key: 'completed', label: 'Completed', count: tabCounts.completed },
     { key: 'pending', label: 'Pending', count: tabCounts.pending },
   ];
-
-  // Details modal lookups
-  const detailCustomer = selectedBooking ? customerMap.get(selectedBooking.customerId) : undefined;
-  const detailHospital = selectedBooking ? hospitalMap.get(selectedBooking.hospitalId) : undefined;
-  const detailPackage = selectedBooking ? packageMap.get(selectedBooking.packageId) : undefined;
-  const detailInvoice = selectedBooking ? invoiceByBookingMap.get(selectedBooking.id) : undefined;
-  const savedDetailDriveUrl =
-    selectedBooking?.driveFolderUrl?.trim() || detailCustomer?.driveFolderUrl?.trim() || '';
-
-  const handleSaveDetailDrive = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedBooking) return;
-    updateCustomerDriveLink(selectedBooking.customerId, driveDraft.trim(), selectedBooking.id);
-    setDriveSavedFlash(true);
-    window.setTimeout(() => setDriveSavedFlash(false), 2000);
-  };
 
   return (
     <div className="space-y-6">
@@ -470,7 +411,7 @@ export const BookingsPage: React.FC = () => {
                         return (
                           <tr
                             key={booking.id}
-                            onClick={() => setSelectedBookingId(booking.id)}
+                            onClick={() => openEditBookingModal(booking.id)}
                             className={`hover:bg-[var(--secondary)]/40 transition-colors cursor-pointer ${
                               isCancelled ? 'opacity-70' : ''
                             }`}
@@ -584,7 +525,7 @@ export const BookingsPage: React.FC = () => {
                   return (
                     <Card
                       key={booking.id}
-                      onClick={() => setSelectedBookingId(booking.id)}
+                      onClick={() => openEditBookingModal(booking.id)}
                       className={`p-4 space-y-3 ${isCancelled ? 'opacity-75' : ''}`}
                     >
                       <div className="flex items-start justify-between gap-3">
@@ -852,7 +793,7 @@ export const BookingsPage: React.FC = () => {
                     <button
                       key={booking.id}
                       type="button"
-                      onClick={() => setSelectedBookingId(booking.id)}
+                      onClick={() => openEditBookingModal(booking.id)}
                       className="w-full p-3.5 rounded-xl bg-[var(--secondary)]/55 hover:bg-[var(--secondary)] border border-[var(--border-subtle)] text-left transition-colors cursor-pointer space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -878,369 +819,6 @@ export const BookingsPage: React.FC = () => {
           </Card>
         </div>
       )}
-
-      {/* BOOKING DETAILS MODAL */}
-      <Modal
-        open={Boolean(selectedBooking)}
-        onClose={() => setSelectedBookingId(null)}
-        title={detailCustomer?.name || 'Booking Details'}
-        subtitle={
-          selectedBooking
-            ? `${selectedBooking.bookingCode}${
-                selectedBooking.babyName ? ` · ${selectedBooking.babyName}` : ''
-              }${
-                isAdmin && selectedBooking.createdByName
-                  ? ` · Created by ${selectedBooking.createdByName}`
-                  : ''
-              }`
-            : undefined
-        }
-        size="lg"
-      >
-        {selectedBooking && (
-          <div className="space-y-6">
-            {/* Key Shoot Info */}
-            <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="text-sm font-medium text-[var(--fg)]">
-                    {detailPackage?.name || detailInvoice?.snapshot.packageName || 'Package'}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--fg-muted)]">
-                    <span className="inline-flex items-center gap-1">
-                      <Building2 className="w-3.5 h-3.5 text-[var(--fg-subtle)]" />
-                      {detailHospital?.name || detailInvoice?.snapshot.hospitalName || 'Hospital'}
-                    </span>
-                    {formatRoomBadge(selectedBooking.roomNumber) && (
-                      <Badge tone="primary" className="text-[10px]">
-                        {formatRoomBadge(selectedBooking.roomNumber)}
-                      </Badge>
-                    )}
-                    <span>·</span>
-                    <span>
-                      {formatDateDisplay(selectedBooking.shootDate)} at {selectedBooking.shootTime}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Status Selector */}
-                <div className="w-full sm:w-44 shrink-0">
-                  {isStaff && selectedBooking.status === 'cancelled' ? (
-                    <div className="flex sm:justify-end">
-                      <Badge tone="neutral">Cancelled</Badge>
-                    </div>
-                  ) : (
-                    <Select
-                      aria-label="Booking status"
-                      value={selectedBooking.status}
-                      onChange={(e) =>
-                        updateBookingStatus(
-                          selectedBooking.id,
-                          e.target.value as BookingStatus
-                        )
-                      }
-                    >
-                      {(isStaff ? STAFF_ALLOWED_BOOKING_STATUSES : STATUS_OPTIONS).map((st) => (
-                        <option key={st} value={st}>
-                          {BOOKING_STATUS_META[st].label}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </div>
-              </div>
-
-              {/* Billing Strip */}
-              <div className="grid grid-cols-3 gap-2.5 pt-3 border-t border-[var(--border-subtle)] tabular-nums text-xs">
-                <div>
-                  <div className="text-[var(--fg-subtle)]">Total</div>
-                  <div className="text-sm font-semibold text-[var(--fg)] mt-0.5">
-                    {formatINR(selectedBooking.finalAmountPaise)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[var(--fg-subtle)]">Paid</div>
-                  <div className="text-sm font-semibold text-[var(--success)] mt-0.5">
-                    {formatINR(selectedBooking.amountPaidPaise)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[var(--fg-subtle)]">Balance Due</div>
-                  <div
-                    className={`text-sm font-semibold mt-0.5 ${
-                      selectedBooking.status === 'cancelled'
-                        ? 'text-[var(--fg-subtle)]'
-                        : selectedBooking.balanceDuePaise > 0
-                          ? 'text-[var(--warning)]'
-                          : 'text-[var(--success)]'
-                    }`}
-                  >
-                    {selectedBooking.status === 'cancelled'
-                      ? '—'
-                      : formatINR(selectedBooking.balanceDuePaise)}
-                  </div>
-                </div>
-              </div>
-
-              {/* Quick Paid / Not Paid Toggle */}
-              {selectedBooking.status !== 'cancelled' &&
-                canRecordPaymentFor(currentUser, selectedBooking) && (
-                  <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[var(--fg-muted)]">
-                      Invoice Payment Status
-                    </span>
-                    <div className="inline-flex items-center rounded-xl bg-[var(--secondary)] border border-[var(--border)] p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setBookingPaidStatus(selectedBooking.id, 'paid')}
-                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
-                          selectedBooking.paymentStatus === 'paid'
-                            ? 'bg-[var(--success)] text-white shadow-xs'
-                            : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                        }`}
-                      >
-                        {selectedBooking.paymentStatus === 'paid' && <Check className="w-3.5 h-3.5" />}
-                        Paid
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setBookingPaidStatus(selectedBooking.id, 'unpaid')}
-                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
-                          selectedBooking.paymentStatus !== 'paid'
-                            ? 'bg-[var(--warning)] text-white shadow-xs'
-                            : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                        }`}
-                      >
-                        Not Paid
-                      </button>
-                    </div>
-                  </div>
-                )}
-              {/* Admin-Only Staff Assignment Control */}
-              {canAssignBooking(currentUser) && (
-                <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
-                    <UserCheck className="w-3.5 h-3.5 text-[var(--primary)]" />
-                    <span>Assigned Photographer / Staff</span>
-                  </div>
-                  <div className="w-full sm:w-52">
-                    <Select
-                      aria-label="Assign booking to staff"
-                      value={getBookingOwnerId(selectedBooking)}
-                      onChange={(e) => assignBooking(selectedBooking.id, e.target.value)}
-                    >
-                      <option value="admin">Admin (Studio Owner)</option>
-                      {state.staff.map((member) => (
-                        <option key={member.id} value={member.id}>
-                          {member.name}
-                          {!member.isActive ? ' (Disabled)' : ''}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Primary Actions */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {selectedBooking.status !== 'cancelled' &&
-                selectedBooking.balanceDuePaise > 0 &&
-                canRecordPaymentFor(currentUser, selectedBooking) && (
-                  <Button
-                    variant="primary"
-                    className="w-full"
-                    onClick={() => {
-                      const target = selectedBooking;
-                      setSelectedBookingId(null);
-                      setCollectTarget(target);
-                    }}
-                  >
-                    <IndianRupee className="w-4 h-4" />
-                    Collect {formatINR(selectedBooking.balanceDuePaise)}
-                  </Button>
-                )}
-
-              {detailInvoice && (
-                <Button
-                  variant="secondary"
-                  className="w-full"
-                  onClick={() => {
-                    const invId = detailInvoice.id;
-                    setSelectedBookingId(null);
-                    openInvoicePreview(invId);
-                  }}
-                >
-                  <FileText className="w-4 h-4" />
-                  View Invoice
-                </Button>
-              )}
-
-              {isAdmin && (
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={() => {
-                    setSelectedBookingId(null);
-                    setActiveNav('payments');
-                  }}
-                >
-                  <CreditCard className="w-4 h-4" />
-                  Go to Payments
-                </Button>
-              )}
-
-              {canEditBooking(currentUser, selectedBooking) && (
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={() => {
-                    const id = selectedBooking.id;
-                    setSelectedBookingId(null);
-                    openEditBookingModal(id);
-                  }}
-                >
-                  <Edit3 className="w-4 h-4" />
-                  Edit Booking
-                </Button>
-              )}
-
-              {detailCustomer?.whatsappNumber && (
-                <a
-                  href={`tel:${detailCustomer.whatsappNumber.replace(/\s+/g, '')}`}
-                  className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-[12px] text-sm font-medium bg-[var(--card)] text-[var(--fg)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors w-full"
-                >
-                  <Phone className="w-4 h-4 text-[var(--primary)]" />
-                  Call Customer
-                </a>
-              )}
-            </div>
-
-            {/* WhatsApp Messages */}
-            <div className="space-y-2.5">
-              <div className="text-xs font-medium text-[var(--fg-muted)]">Send on WhatsApp</div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <Button
-                  variant="whatsapp"
-                  size="sm"
-                  className="w-full h-10"
-                  onClick={() => {
-                    const bkId = selectedBooking.id;
-                    const cId = selectedBooking.customerId;
-                    setSelectedBookingId(null);
-                    openWhatsAppComposer({
-                      bookingId: bkId,
-                      customerId: cId,
-                      eventKey: 'booking_confirmation',
-                    });
-                  }}
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  Confirmation
-                </Button>
-
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full h-10"
-                  onClick={() => {
-                    const bkId = selectedBooking.id;
-                    const cId = selectedBooking.customerId;
-                    setSelectedBookingId(null);
-                    openWhatsAppComposer({
-                      bookingId: bkId,
-                      customerId: cId,
-                      eventKey: 'shoot_reminder',
-                    });
-                  }}
-                >
-                  <MessageCircle className="w-4 h-4 text-[var(--whatsapp)]" />
-                  Reminder
-                </Button>
-
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full h-10"
-                  onClick={() => {
-                    const bkId = selectedBooking.id;
-                    const cId = selectedBooking.customerId;
-                    setSelectedBookingId(null);
-                    openWhatsAppComposer({
-                      bookingId: bkId,
-                      customerId: cId,
-                      eventKey: 'gallery_ready',
-                    });
-                  }}
-                >
-                  <MessageCircle className="w-4 h-4 text-[var(--whatsapp)]" />
-                  Gallery Ready
-                </Button>
-              </div>
-            </div>
-
-            {/* Private Google Drive Folder Link */}
-            <form
-              onSubmit={handleSaveDetailDrive}
-              className="p-4 rounded-2xl bg-[var(--secondary)]/65 border border-[var(--border)] space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--fg)]">
-                  <Lock className="w-3.5 h-3.5 text-[var(--primary)]" />
-                  Google Drive Folder Link
-                </div>
-                <Badge tone="neutral" className="text-[10px]">
-                  <Lock className="w-2.5 h-2.5" />
-                  Studio Only — Never Shared
-                </Badge>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-2">
-                <Input
-                  type="url"
-                  value={driveDraft}
-                  onChange={(e) => setDriveDraft(e.target.value)}
-                  placeholder="https://drive.google.com/drive/folders/..."
-                  className="flex-1"
-                />
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button type="submit" variant="primary" size="md" className="flex-1 sm:flex-initial">
-                    {driveSavedFlash ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        Saved
-                      </>
-                    ) : (
-                      'Save'
-                    )}
-                  </Button>
-                  {savedDetailDriveUrl && (
-                    <a
-                      href={savedDetailDriveUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-[10px] text-xs font-medium bg-[var(--card)] text-[var(--fg)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors whitespace-nowrap"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 text-[var(--primary)]" />
-                      Open
-                    </a>
-                  )}
-                </div>
-              </div>
-              <p className="text-[11px] text-[var(--fg-subtle)]">
-                Private to you — never appears on invoices or WhatsApp messages.
-              </p>
-            </form>
-
-            {selectedBooking.notes && (
-              <div className="text-xs text-[var(--fg-muted)] px-1">
-                <span className="font-medium text-[var(--fg)]">Notes: </span>
-                {selectedBooking.notes}
-              </div>
-            )}
-          </div>
-        )}
-      </Modal>
 
       <CollectBalanceModal
         booking={collectTarget}

@@ -8,12 +8,17 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  CreditCard,
+  Edit3,
+  ExternalLink,
   FileText,
   Lock,
   MessageCircle,
+  Phone,
   Plus,
   Search,
   Tag,
+  UserCheck,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -48,6 +53,7 @@ import {
 } from '../../utils/formatters';
 import {
   canAddHospital,
+  canAssignBooking,
   canRecordPaymentFor,
   getBookingOwnerId,
   STAFF_ALLOWED_BOOKING_STATUSES,
@@ -89,10 +95,12 @@ export const BookingFormModal: React.FC = () => {
     editingBookingId,
     bookingModalPreset,
     closeBookingModal,
+    setActiveNav,
     createBooking,
     reviseBooking,
     setBookingPaidStatus,
     updateBooking,
+    updateBookingStatus,
     assignBooking,
     updateCustomerDriveLink,
     findSlotConflicts,
@@ -158,11 +166,11 @@ export const BookingFormModal: React.FC = () => {
   const [postSaveDriveUrl, setPostSaveDriveUrl] = useState('');
   const [postSaveDriveSaved, setPostSaveDriveSaved] = useState(false);
 
-  // Edit-only fields
-  const [editStatus, setEditStatus] = useState<BookingStatus>('booked');
+  // Edit-only fields (for the single unified Booking Details & Inline Edit popup)
+  const [editDetailsExpanded, setEditDetailsExpanded] = useState(false);
   const [editBabyName, setEditBabyName] = useState('');
   const [editDriveUrl, setEditDriveUrl] = useState('');
-  const [editPaidChoice, setEditPaidChoice] = useState<'paid' | 'unpaid'>('paid');
+  const [editDriveSavedFlash, setEditDriveSavedFlash] = useState(false);
 
   // Initialize form whenever modal opens
   useEffect(() => {
@@ -174,11 +182,14 @@ export const BookingFormModal: React.FC = () => {
     setFormError(null);
     setShowCustomerExtras(false);
     setShowPricingExtras(false);
+    setEditDetailsExpanded(false);
+    setEditDriveSavedFlash(false);
     setPostSaveDriveUrl('');
     setPostSaveDriveSaved(false);
     setCustomerSearch('');
 
     if (editingBooking) {
+      const editCust = customers.find((c) => c.id === editingBooking.customerId);
       setRoomNumber(editingBooking.roomNumber || '');
       setShootDate(editingBooking.shootDate);
       const isPreset = settings.booking.timeSlots.includes(editingBooking.shootTime);
@@ -186,11 +197,9 @@ export const BookingFormModal: React.FC = () => {
         isPreset ? editingBooking.shootTime : settings.booking.timeSlots[0] || '11:00 AM'
       );
       setCustomTimeOverride(isPreset ? '' : editingBooking.shootTime);
-      setEditStatus(editingBooking.status);
       setEditBabyName(editingBooking.babyName || '');
       setBabyPhotoUrl(editingBooking.babyPhotoUrl);
-      setEditDriveUrl(editingBooking.driveFolderUrl || '');
-      setEditPaidChoice(editingBooking.paymentStatus === 'paid' ? 'paid' : 'unpaid');
+      setEditDriveUrl(editingBooking.driveFolderUrl || editCust?.driveFolderUrl || '');
       setAdvanceMethod(settings.payments.acceptedMethods[0] || 'upi');
       setAssignedToId(getBookingOwnerId(editingBooking));
       setNotes(editingBooking.notes || '');
@@ -529,28 +538,19 @@ export const BookingFormModal: React.FC = () => {
       roomNumber: roomNumber.trim() || undefined,
       shootDate,
       shootTime: effectiveShootTime,
-      status: editStatus,
       babyName: editBabyName.trim() || undefined,
       babyPhotoUrl,
-      driveFolderUrl: editDriveUrl.trim(),
       notes: notes.trim() || undefined,
     });
-    if (
-      editingBooking.status !== 'cancelled' &&
-      editStatus !== 'cancelled' &&
-      canRecordPaymentFor(currentUser, editingBooking)
-    ) {
-      const wasPaid = editingBooking.paymentStatus === 'paid';
-      if (editPaidChoice === 'paid' && !wasPaid) {
-        setBookingPaidStatus(editingBooking.id, 'paid', advanceMethod);
-      } else if (editPaidChoice === 'unpaid' && editingBooking.paymentStatus !== 'unpaid') {
-        setBookingPaidStatus(editingBooking.id, 'unpaid', advanceMethod);
-      }
-    }
-    if (isAdmin && assignedToId !== getBookingOwnerId(editingBooking)) {
-      assignBooking(editingBooking.id, assignedToId);
-    }
-    closeBookingModal();
+    setEditDetailsExpanded(false);
+  };
+
+  const handleSaveEditDriveLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBooking) return;
+    updateCustomerDriveLink(editingBooking.customerId, editDriveUrl.trim(), editingBooking.id);
+    setEditDriveSavedFlash(true);
+    window.setTimeout(() => setEditDriveSavedFlash(false), 2000);
   };
 
   const acceptedMethods: PaymentMethod[] =
@@ -559,7 +559,7 @@ export const BookingFormModal: React.FC = () => {
       : ['upi', 'cash', 'bank_transfer', 'card'];
 
   // =========================================================================
-  // EDIT EXISTING BOOKING (Clean single-page form)
+  // UNIFIED BOOKING DETAILS & INLINE EDIT (Single popup — never opens twice!)
   // =========================================================================
   if (bookingModalOpen && editingBooking) {
     const editCustomer = customers.find((c) => c.id === editingBooking.customerId);
@@ -568,230 +568,453 @@ export const BookingFormModal: React.FC = () => {
     const editInvoice = state.invoices.find((inv) => inv.bookingId === editingBooking.id);
     const editHospitalName = editHospital?.name || editInvoice?.snapshot.hospitalName || 'Hospital';
     const editPkgName = editPkg?.name || editInvoice?.snapshot.packageName || 'Package';
+    const editRoomLabel = formatRoomBadge(editingBooking.roomNumber);
+    const savedDriveUrl =
+      editingBooking.driveFolderUrl?.trim() || editCustomer?.driveFolderUrl?.trim() || '';
 
     return (
       <Modal
         open={bookingModalOpen}
         onClose={closeBookingModal}
-        title={`Edit Booking · ${editingBooking.bookingCode}`}
-        subtitle={`${editCustomer?.name || 'Customer'} · ${editPkgName}`}
+        title={editCustomer?.name || 'Booking Details'}
+        subtitle={`${editingBooking.bookingCode}${
+          editingBooking.babyName ? ` · ${editingBooking.babyName}` : ''
+        }${isAdmin && editingBooking.createdByName ? ` · By ${editingBooking.createdByName}` : ''}`}
         size="lg"
         footer={
-          <>
-            <Button variant="outline" type="button" onClick={closeBookingModal}>
-              Cancel
-            </Button>
-            <Button type="submit" form="edit-booking-form">
-              <Check className="w-4 h-4" />
-              Save Changes
-            </Button>
-          </>
+          <Button variant="primary" type="button" onClick={closeBookingModal}>
+            Done
+          </Button>
         }
       >
-        <form id="edit-booking-form" onSubmit={handleSaveEditBooking} className="space-y-5">
-          {/* Quiet Context Strip */}
-          <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-1.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="font-semibold text-sm text-[var(--fg)]">
-                  {editCustomer?.name || 'Customer'}
-                </div>
-                <div className="text-[var(--fg-muted)] mt-0.5">
-                  {editHospitalName} · {editPkgName}
+        <div className="space-y-5">
+          {/* Top Summary & Instant Controls Card (Status, Paid/Not Paid, Photographer) */}
+          <div className="p-4 rounded-2xl bg-[var(--card)] border border-[var(--border)] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="text-sm font-semibold text-[var(--fg)]">{editPkgName}</div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--fg-muted)]">
+                  <span className="inline-flex items-center gap-1">
+                    <Building2 className="w-3.5 h-3.5 text-[var(--fg-subtle)]" />
+                    {editHospitalName}
+                  </span>
+                  {editRoomLabel && (
+                    <Badge tone="primary" className="text-[10px]">
+                      {editRoomLabel}
+                    </Badge>
+                  )}
+                  <span>·</span>
+                  <span>
+                    {formatDateDisplay(editingBooking.shootDate)} at {editingBooking.shootTime}
+                  </span>
                 </div>
               </div>
-              <div className="font-semibold text-sm text-[var(--fg)] tabular-nums">
-                {formatINR(editingBooking.finalAmountPaise)}
-              </div>
-            </div>
-            {isStaff && (
-              <div className="text-[11px] text-[var(--fg-subtle)] pt-1 border-t border-[var(--border-subtle)]">
-                Package, pricing, GST &amp; cancelling are managed by Admin.
-              </div>
-            )}
-          </div>
 
-          {formError && (
-            <div className="px-3.5 py-2.5 rounded-xl bg-[var(--danger-bg)] border border-[var(--danger)]/20 text-xs text-[var(--danger)]">
-              {formError}
-            </div>
-          )}
-
-          {/* Room Number (Optional — First) */}
-          <Field label="Room Number (Optional)">
-            <Input
-              value={roomNumber}
-              onChange={(e) => setRoomNumber(e.target.value)}
-              placeholder="e.g. Room 312, Suite 4B"
-            />
-          </Field>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Shoot Date" required>
-              <Input
-                type="date"
-                value={shootDate}
-                onChange={(e) => setShootDate(e.target.value)}
-                required
-              />
-            </Field>
-            <Field label="Status" required>
-              {isStaff && editingBooking.status === 'cancelled' ? (
-                <div className="h-11 md:h-10 px-3.5 rounded-[10px] bg-[var(--secondary)] border border-[var(--border)] flex items-center text-sm text-[var(--danger)] font-medium">
-                  Cancelled (Admin only)
-                </div>
-              ) : (
-                <Select
-                  value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value as BookingStatus)}
-                >
-                  {(isStaff ? STAFF_ALLOWED_BOOKING_STATUSES : ALL_BOOKING_STATUSES).map((st) => (
-                    <option key={st} value={st}>
-                      {BOOKING_STATUS_META[st].label}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-          </div>
-
-          <Field label="Time Slot">
-            <div className="flex flex-wrap gap-2 mb-2.5">
-              {settings.booking.timeSlots.map((slot) => {
-                const selected = !customTimeOverride.trim() && shootTime === slot;
-                return (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => {
-                      setShootTime(slot);
-                      setCustomTimeOverride('');
-                    }}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                      selected
-                        ? 'bg-[var(--primary)] text-[var(--primary-fg)] border-[var(--primary)]'
-                        : 'bg-[var(--card)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[var(--primary)]/50'
-                    }`}
+              {/* Live Status Selector */}
+              <div className="w-full sm:w-44 shrink-0">
+                {isStaff && editingBooking.status === 'cancelled' ? (
+                  <div className="flex sm:justify-end">
+                    <Badge tone="neutral">Cancelled</Badge>
+                  </div>
+                ) : (
+                  <Select
+                    aria-label="Booking status"
+                    value={editingBooking.status}
+                    onChange={(e) =>
+                      updateBookingStatus(editingBooking.id, e.target.value as BookingStatus)
+                    }
                   >
-                    {slot}
-                  </button>
-                );
-              })}
+                    {(isStaff ? STAFF_ALLOWED_BOOKING_STATUSES : ALL_BOOKING_STATUSES).map((st) => (
+                      <option key={st} value={st}>
+                        {BOOKING_STATUS_META[st].label}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </div>
             </div>
-            <Input
-              value={customTimeOverride}
-              onChange={(e) => setCustomTimeOverride(e.target.value)}
-              placeholder="Or type a custom time (e.g. 10:15 AM)"
-            />
-          </Field>
 
-          {settings.booking.softOverlapWarning && slotConflicts.length > 0 && (
-            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--warning-bg)] border border-[var(--warning)]/30 text-xs text-[var(--warning)]">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>
-                Note: Another shoot is scheduled at this time — you can still book if needed.
-              </span>
+            {/* Billing Summary Strip */}
+            <div className="grid grid-cols-3 gap-2.5 pt-3 border-t border-[var(--border-subtle)] tabular-nums text-xs">
+              <div>
+                <div className="text-[var(--fg-subtle)]">Total</div>
+                <div className="text-sm font-semibold text-[var(--fg)] mt-0.5">
+                  {formatINR(editingBooking.finalAmountPaise)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--fg-subtle)]">Paid</div>
+                <div className="text-sm font-semibold text-[var(--success)] mt-0.5">
+                  {formatINR(editingBooking.amountPaidPaise)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--fg-subtle)]">Balance Due</div>
+                <div
+                  className={`text-sm font-semibold mt-0.5 ${
+                    editingBooking.status === 'cancelled'
+                      ? 'text-[var(--fg-subtle)]'
+                      : editingBooking.balanceDuePaise > 0
+                        ? 'text-[var(--warning)]'
+                        : 'text-[var(--success)]'
+                  }`}
+                >
+                  {editingBooking.status === 'cancelled'
+                    ? '—'
+                    : formatINR(editingBooking.balanceDuePaise)}
+                </div>
+              </div>
             </div>
-          )}
 
-          <Field label="Baby Name">
-            <Input
-              value={editBabyName}
-              onChange={(e) => setEditBabyName(e.target.value)}
-              placeholder="e.g. Baby Aarav"
-            />
-          </Field>
-
-          {editingBooking.status !== 'cancelled' &&
-            editStatus !== 'cancelled' &&
-            canRecordPaymentFor(currentUser, editingBooking) && (
-              <div className="p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs font-semibold text-[var(--fg)]">Invoice Payment Status</div>
-                  <div className="text-[11px] text-[var(--fg-muted)]">
-                    Switch between Paid and Not Paid anytime.
+            {/* Single Paid / Not Paid Switch */}
+            {editingBooking.status !== 'cancelled' &&
+              canRecordPaymentFor(currentUser, editingBooking) && (
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--fg-muted)]">
+                    Invoice Payment Status
+                  </span>
+                  <div className="inline-flex items-center rounded-xl bg-[var(--secondary)] border border-[var(--border)] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBookingPaidStatus(editingBooking.id, 'paid', advanceMethod)
+                      }
+                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                        editingBooking.paymentStatus === 'paid'
+                          ? 'bg-[var(--success)] text-white shadow-xs'
+                          : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                      }`}
+                    >
+                      {editingBooking.paymentStatus === 'paid' && <Check className="w-3.5 h-3.5" />}
+                      Paid
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBookingPaidStatus(editingBooking.id, 'unpaid', advanceMethod)
+                      }
+                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
+                        editingBooking.paymentStatus !== 'paid'
+                          ? 'bg-[var(--warning)] text-white shadow-xs'
+                          : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                      }`}
+                    >
+                      Not Paid
+                    </button>
                   </div>
                 </div>
-                <div className="inline-flex items-center rounded-xl bg-[var(--secondary)] border border-[var(--border)] p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setEditPaidChoice('paid')}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
-                      editPaidChoice === 'paid'
-                        ? 'bg-[var(--success)] text-white shadow-xs'
-                        : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                    }`}
+              )}
+
+            {/* Single Admin-Only Assigned Photographer Control */}
+            {canAssignBooking(currentUser) && state.staff.length > 0 && (
+              <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+                  <UserCheck className="w-3.5 h-3.5 text-[var(--primary)]" />
+                  <span>Assigned Photographer</span>
+                </div>
+                <div className="w-full sm:w-52">
+                  <Select
+                    aria-label="Assign photographer"
+                    value={getBookingOwnerId(editingBooking)}
+                    onChange={(e) => assignBooking(editingBooking.id, e.target.value)}
                   >
-                    {editPaidChoice === 'paid' && <Check className="w-3.5 h-3.5" />}
-                    Paid
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditPaidChoice('unpaid')}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] text-xs font-semibold transition-all cursor-pointer ${
-                      editPaidChoice === 'unpaid'
-                        ? 'bg-[var(--warning)] text-white shadow-xs'
-                        : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-                    }`}
-                  >
-                    Not Paid
-                  </button>
+                    <option value="admin">Admin (Studio Owner)</option>
+                    {state.staff.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {member.name}
+                        {!member.isActive ? ' (Disabled)' : ''}
+                      </option>
+                    ))}
+                  </Select>
                 </div>
               </div>
             )}
-
-          {isAdmin && state.staff.length > 0 && (
-            <Field label="Assigned Photographer / Staff">
-              <Select
-                value={assignedToId}
-                onChange={(e) => setAssignedToId(e.target.value)}
-              >
-                <option value="admin">Admin (Studio Owner)</option>
-                {state.staff.map((member) => (
-                  <option key={member.id} value={member.id}>
-                    {member.name}
-                    {!member.isActive ? ' (Disabled)' : ''}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
-
-          <BabyPhotoUploader
-            value={babyPhotoUrl}
-            onChange={setBabyPhotoUrl}
-            label="Baby Photo"
-            compact
-          />
-
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-medium text-[var(--fg-muted)] inline-flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-[var(--primary)]" />
-                Google Drive Folder Link
-              </label>
-              <Badge tone="neutral" className="text-[10px]">
-                <Lock className="w-2.5 h-2.5" />
-                Admin Only — Never Shared
-              </Badge>
-            </div>
-            <Input
-              type="url"
-              value={editDriveUrl}
-              onChange={(e) => setEditDriveUrl(e.target.value)}
-              placeholder="https://drive.google.com/drive/folders/..."
-            />
           </div>
 
-          <Field label="Notes">
-            <Textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Room number, wrap preference, discharge timing..."
-            />
-          </Field>
-        </form>
+          {/* Primary Quick Actions */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {editInvoice && (
+              <Button
+                variant="secondary"
+                className="w-full"
+                onClick={() => openInvoicePreview(editInvoice.id)}
+              >
+                <FileText className="w-4 h-4" />
+                View Invoice
+              </Button>
+            )}
+
+            {editCustomer?.whatsappNumber && (
+              <a
+                href={`tel:${editCustomer.whatsappNumber.replace(/\s+/g, '')}`}
+                className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-[12px] text-sm font-medium bg-[var(--card)] text-[var(--fg)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors w-full"
+              >
+                <Phone className="w-4 h-4 text-[var(--primary)]" />
+                Call Customer
+              </a>
+            )}
+
+            {isAdmin && (
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => {
+                  closeBookingModal();
+                  setActiveNav('payments');
+                }}
+              >
+                <CreditCard className="w-4 h-4" />
+                Go to Payments
+              </Button>
+            )}
+          </div>
+
+          {/* Quick WhatsApp Actions */}
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-[var(--fg-muted)]">Send on WhatsApp</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <Button
+                variant="whatsapp"
+                size="sm"
+                className="w-full h-10"
+                onClick={() =>
+                  openWhatsAppComposer({
+                    bookingId: editingBooking.id,
+                    customerId: editingBooking.customerId,
+                    eventKey: 'invoice_delivery',
+                  })
+                }
+              >
+                <MessageCircle className="w-4 h-4" />
+                Send Invoice
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full h-10"
+                onClick={() =>
+                  openWhatsAppComposer({
+                    bookingId: editingBooking.id,
+                    customerId: editingBooking.customerId,
+                    eventKey: 'shoot_reminder',
+                  })
+                }
+              >
+                <MessageCircle className="w-4 h-4 text-[var(--whatsapp)]" />
+                Reminder
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full h-10"
+                onClick={() =>
+                  openWhatsAppComposer({
+                    bookingId: editingBooking.id,
+                    customerId: editingBooking.customerId,
+                    eventKey: 'gallery_ready',
+                  })
+                }
+              >
+                <MessageCircle className="w-4 h-4 text-[var(--whatsapp)]" />
+                Gallery Ready
+              </Button>
+            </div>
+          </div>
+
+          {/* Collapsible Inline "Edit Shoot Details" (Starts Collapsed — Zero Duplicate Fields!) */}
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setEditDetailsExpanded((prev) => !prev)}
+              className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--secondary)]/50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-8 w-8 rounded-lg bg-[var(--secondary)] text-[var(--primary)] flex items-center justify-center shrink-0">
+                  <Edit3 className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-[var(--fg)]">Edit Shoot Details</div>
+                  <div className="text-xs text-[var(--fg-muted)] truncate">
+                    Room number, date, time, baby name, photo &amp; notes
+                  </div>
+                </div>
+              </div>
+              {editDetailsExpanded ? (
+                <ChevronUp className="w-4 h-4 text-[var(--fg-muted)] shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[var(--fg-muted)] shrink-0" />
+              )}
+            </button>
+
+            {editDetailsExpanded && (
+              <form
+                onSubmit={handleSaveEditBooking}
+                className="px-4 pb-4 pt-3 border-t border-[var(--border-subtle)] space-y-4 totway-tab-enter"
+              >
+                {formError && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-[var(--danger-bg)] border border-[var(--danger)]/20 text-xs text-[var(--danger)]">
+                    {formError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <Field label="Room Number (Optional)">
+                    <Input
+                      value={roomNumber}
+                      onChange={(e) => setRoomNumber(e.target.value)}
+                      placeholder="e.g. Room 312, Suite 4B"
+                    />
+                  </Field>
+                  <Field label="Shoot Date" required>
+                    <Input
+                      type="date"
+                      value={shootDate}
+                      onChange={(e) => setShootDate(e.target.value)}
+                      required
+                    />
+                  </Field>
+                </div>
+
+                <Field label="Time Slot">
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {settings.booking.timeSlots.map((slot) => {
+                      const selected = !customTimeOverride.trim() && shootTime === slot;
+                      return (
+                        <button
+                          key={slot}
+                          type="button"
+                          onClick={() => {
+                            setShootTime(slot);
+                            setCustomTimeOverride('');
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-[var(--primary)] text-[var(--primary-fg)] border-[var(--primary)]'
+                              : 'bg-[var(--bg)] text-[var(--fg-muted)] border-[var(--border)] hover:border-[var(--primary)]/50'
+                          }`}
+                        >
+                          {slot}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <Input
+                    value={customTimeOverride}
+                    onChange={(e) => setCustomTimeOverride(e.target.value)}
+                    placeholder="Or type a custom time (e.g. 10:15 AM)"
+                  />
+                </Field>
+
+                {settings.booking.softOverlapWarning && slotConflicts.length > 0 && (
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--warning-bg)] border border-[var(--warning)]/30 text-xs text-[var(--warning)]">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>
+                      Note: Another shoot is scheduled at this time — you can still save if needed.
+                    </span>
+                  </div>
+                )}
+
+                <Field label="Baby Name">
+                  <Input
+                    value={editBabyName}
+                    onChange={(e) => setEditBabyName(e.target.value)}
+                    placeholder="e.g. Baby Aarav"
+                  />
+                </Field>
+
+                <BabyPhotoUploader
+                  value={babyPhotoUrl}
+                  onChange={setBabyPhotoUrl}
+                  label="Baby Photo"
+                  compact
+                />
+
+                <Field label="Notes">
+                  <Textarea
+                    rows={2}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Wrap preference, discharge timing..."
+                  />
+                </Field>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditDetailsExpanded(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm">
+                    <Check className="w-4 h-4" />
+                    Save Shoot Details
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+
+          {/* Single Private Google Drive Folder Link Box */}
+          <form
+            onSubmit={handleSaveEditDriveLink}
+            className="p-4 rounded-2xl bg-[var(--secondary)]/65 border border-[var(--border)] space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--fg)]">
+                <Lock className="w-3.5 h-3.5 text-[var(--primary)]" />
+                Google Drive Folder Link
+              </div>
+              <Badge tone="neutral" className="text-[10px]">
+                <Lock className="w-2.5 h-2.5" />
+                Studio Only — Never Shared
+              </Badge>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Input
+                type="url"
+                value={editDriveUrl}
+                onChange={(e) => {
+                  setEditDriveUrl(e.target.value);
+                  setEditDriveSavedFlash(false);
+                }}
+                placeholder="https://drive.google.com/drive/folders/..."
+                className="flex-1"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <Button type="submit" variant="primary" size="md" className="flex-1 sm:flex-initial">
+                  {editDriveSavedFlash ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      Saved
+                    </>
+                  ) : (
+                    'Save'
+                  )}
+                </Button>
+                {savedDriveUrl && (
+                  <a
+                    href={savedDriveUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-[10px] text-xs font-medium bg-[var(--card)] text-[var(--fg)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[var(--primary)]" />
+                    Open
+                  </a>
+                )}
+              </div>
+            </div>
+          </form>
+
+          {editingBooking.notes && !editDetailsExpanded && (
+            <div className="text-xs text-[var(--fg-muted)] px-1">
+              <span className="font-medium text-[var(--fg)]">Notes: </span>
+              {editingBooking.notes}
+            </div>
+          )}
+        </div>
       </Modal>
     );
   }
