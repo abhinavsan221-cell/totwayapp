@@ -5,6 +5,7 @@ import {
   FileText,
   RotateCcw,
   Send,
+  Share2,
 } from 'lucide-react';
 import {
   assertNoDriveLinkLeak,
@@ -22,6 +23,7 @@ import {
   Textarea,
 } from '../../components/ui/Primitives';
 import { getInitials } from '../../utils/formatters';
+import { shareInvoicePdf } from '../../utils/invoicePdf';
 import { canSendWhatsAppFor } from '../../utils/permissions';
 
 const MESSAGE_TYPE_LABELS: Record<WhatsAppEventKey, string> = {
@@ -52,6 +54,7 @@ export const WhatsAppComposerModal: React.FC = () => {
   const [messageBody, setMessageBody] = useState('');
   const [attachInvoicePdf, setAttachInvoicePdf] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [sharingPdf, setSharingPdf] = useState(false);
 
   const customer = useMemo(
     () =>
@@ -73,6 +76,11 @@ export const WhatsAppComposerModal: React.FC = () => {
     if (!booking) return null;
     return state.invoices.find((i) => i.bookingId === booking.id) ?? null;
   }, [booking, state.invoices]);
+
+  const invoicePayments = useMemo(() => {
+    if (!invoice) return [];
+    return state.payments.filter((p) => p.bookingId === invoice.bookingId);
+  }, [invoice, state.payments]);
 
   useEffect(() => {
     if (!waComposerContext) return;
@@ -162,6 +170,33 @@ export const WhatsAppComposerModal: React.FC = () => {
     notify('Opened in WhatsApp', `Message ready for ${customer.name}.`, 'info');
   };
 
+  const handleSharePdfToWhatsApp = async () => {
+    if (!canSend || !invoice || sharingPdf) return;
+    setSharingPdf(true);
+    try {
+      const res = await shareInvoicePdf(invoice, invoicePayments, {
+        isCancelled: booking?.status === 'cancelled',
+        roomNumber: booking?.roomNumber,
+        messageText: messageBody.trim(),
+      });
+      if (res.mode === 'shared') {
+        notify('PDF shared to WhatsApp', `${res.filename} sent via share menu.`, 'success');
+      } else if (res.mode === 'downloaded_fallback') {
+        const url = buildWaMeUrl(customer.whatsappNumber, messageBody.trim());
+        window.open(url, '_blank', 'noopener,noreferrer');
+        notify(
+          'PDF downloaded & WhatsApp opened',
+          `Attach ${res.filename} from Downloads to send with your message.`,
+          'info'
+        );
+      }
+    } catch {
+      notify('Could not share PDF', 'Please try Download PDF from the invoice preview.', 'warning');
+    } finally {
+      setSharingPdf(false);
+    }
+  };
+
   return (
     <Modal
       open={Boolean(waComposerContext)}
@@ -174,7 +209,18 @@ export const WhatsAppComposerModal: React.FC = () => {
           <Button variant="ghost" onClick={closeWhatsAppComposer}>
             Cancel
           </Button>
-          <div className="flex flex-wrap items-center justify-end gap-2.5">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {invoice && attachInvoicePdf && (
+              <Button
+                variant="secondary"
+                disabled={!canSend}
+                loading={sharingPdf}
+                onClick={handleSharePdfToWhatsApp}
+              >
+                <Share2 className="w-4 h-4" />
+                Share PDF to WhatsApp
+              </Button>
+            )}
             <Button
               variant="outline"
               disabled={!canSend}

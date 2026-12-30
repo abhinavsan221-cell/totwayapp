@@ -1,21 +1,23 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Building2,
   Calendar,
   Check,
+  Download,
   Globe,
   Mail,
   MessageCircle,
   Phone,
-  Printer,
+  Share2,
   X,
 } from 'lucide-react';
 import { formatINR, formatPhoneDisplay } from '@totway/shared';
 import { useStudio } from '../../store/StudioContext';
 import { Button } from '../../components/ui/Primitives';
 import { formatDateDisplay, formatRoomBadge, PAYMENT_METHOD_LABELS } from '../../utils/formatters';
+import { downloadInvoicePdf, shareInvoicePdf } from '../../utils/invoicePdf';
 import { canRecordPaymentFor } from '../../utils/permissions';
 
 const PAYMENT_TYPE_LABELS: Record<'advance' | 'installment' | 'final', string> = {
@@ -33,7 +35,11 @@ export const InvoicePreviewModal: React.FC = () => {
     closeInvoicePreview,
     openWhatsAppComposer,
     setBookingPaidStatus,
+    notify,
   } = useStudio();
+
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [sharingPdf, setSharingPdf] = useState(false);
 
   const invoice = useMemo(
     () => state.invoices.find((inv) => inv.id === previewInvoiceId) ?? null,
@@ -85,8 +91,44 @@ export const InvoicePreviewModal: React.FC = () => {
         ? { label: 'Partial', color: '#B45309', bg: '#FEF6E7', border: '#FDE68A' }
         : { label: 'Unpaid', color: '#DC2626', bg: '#FEF2F2', border: '#FECACA' };
 
-  const handlePrint = () => {
-    window.print();
+  const handleDownloadPdf = async () => {
+    if (downloadingPdf) return;
+    setDownloadingPdf(true);
+    try {
+      const { filename } = await downloadInvoicePdf(invoice, invoicePayments, {
+        isCancelled,
+        roomNumber: booking?.roomNumber,
+      });
+      notify('Invoice PDF downloaded', filename, 'success');
+    } catch {
+      notify('Download failed', 'Could not generate the PDF file. Please try again.', 'danger');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handleSharePdf = async () => {
+    if (sharingPdf) return;
+    setSharingPdf(true);
+    try {
+      const res = await shareInvoicePdf(invoice, invoicePayments, {
+        isCancelled,
+        roomNumber: booking?.roomNumber,
+      });
+      if (res.mode === 'shared') {
+        notify('Invoice PDF shared', res.filename, 'success');
+      } else if (res.mode === 'downloaded_fallback') {
+        notify(
+          'Invoice PDF downloaded',
+          `Attach ${res.filename} directly in WhatsApp or Email.`,
+          'info'
+        );
+      }
+    } catch {
+      notify('Share failed', 'Could not share the PDF file. Try Download PDF instead.', 'warning');
+    } finally {
+      setSharingPdf(false);
+    }
   };
 
   const handleSendWhatsApp = () => {
@@ -653,7 +695,7 @@ export const InvoicePreviewModal: React.FC = () => {
         </article>
       </div>
 
-      {/* Clean 3-Button Footer (hidden on print) */}
+      {/* Clean Footer: Back/Close + Share PDF + Send on WhatsApp + Download PDF */}
       <div className="no-print px-4 sm:px-6 py-3.5 bg-[var(--card)] border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2.5 shrink-0 pb-safe">
         <Button variant="outline" onClick={closeInvoicePreview}>
           {bookingModalOpen ? (
@@ -665,14 +707,18 @@ export const InvoicePreviewModal: React.FC = () => {
             'Close'
           )}
         </Button>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" loading={sharingPdf} onClick={handleSharePdf}>
+            <Share2 className="w-4 h-4" />
+            Share PDF
+          </Button>
           <Button variant="whatsapp" onClick={handleSendWhatsApp}>
             <MessageCircle className="w-4 h-4" />
             Send on WhatsApp
           </Button>
-          <Button variant="primary" onClick={handlePrint}>
-            <Printer className="w-4 h-4" />
-            Download / Print PDF
+          <Button variant="primary" loading={downloadingPdf} onClick={handleDownloadPdf}>
+            <Download className="w-4 h-4" />
+            Download PDF
           </Button>
         </div>
       </div>

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@totway/shared": "*",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.487.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.0.0",
