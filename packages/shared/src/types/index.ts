@@ -46,6 +46,23 @@ export type ReminderStage = 'day_0' | 'day_1' | 'day_2' | 'day_3' | 'overdue';
 
 export type NotificationRecipientRole = 'editor' | 'admin';
 
+export type OtpRelayProvider = 'demo_preview' | 'msg91_sms' | 'twilio_sms' | 'firebase_auth';
+
+export interface AdminOtpChallenge {
+  id: string;
+  purpose: 'account_recovery' | 'verify_mobile';
+  gmail: string;
+  mobileNumber: string;
+  code: string;
+  attempts: number;
+  maxAttempts: number;
+  expiresAt: string;
+  resendAvailableAt: string;
+  verifiedAt?: string;
+  consumedAt?: string;
+  createdAt: string;
+}
+
 export type ExpenseStatus = 'paid' | 'pending';
 
 export interface ExpenseCategoryItem {
@@ -479,6 +496,18 @@ export interface AppSettings {
   security: {
     adminEmail: string;
     adminName: string;
+    /** Persisted admin password (demo localStorage only; Phase 3 uses PBKDF2-SHA256 in D1). */
+    adminPassword: string;
+    /** Linked Gmail account for Admin identity & recovery relay */
+    recoveryGmail: string;
+    /** Linked mobile number for OTP account recovery */
+    recoveryMobile: string;
+    recoveryMobileVerified: boolean;
+    recoveryMobileVerifiedAt?: string;
+    /** Live SMS / OTP relay provider config (defaults to demo_preview in frontend demo) */
+    otpRelayProvider: OtpRelayProvider;
+    otpRelayEndpointUrl?: string;
+    otpRelaySenderId?: string;
     sessionTimeoutDays: number;
     themeMode: 'light' | 'dark' | 'system';
   };

@@ -1,11 +1,14 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   assertNoDriveLinkLeak,
   buildWaMeUrl,
+  createAdminOtpChallenge,
   createCleanTotwayState,
   createDemoTotwayState,
   formatINR,
   renderWhatsAppTemplate,
+  verifyAdminOtpChallenge,
+  type AdminOtpChallenge,
   type AdminUser,
   type AppSettings,
   type Booking,
@@ -56,6 +59,7 @@ import {
 import {
   applyAddCustomExpenseCategory,
   applyAssignBooking,
+  applyChangeAdminPassword,
   applyCreateBooking,
   applyDeleteCustomExpenseCategory,
   applyDeleteEditor,
@@ -66,8 +70,10 @@ import {
   applyDeleteStaff,
   applyMarkExpensePaid,
   applyMarkNotificationsRead,
+  applyMarkRecoveryMobileVerified,
   applyRecordPayment,
   applyRepeatRecurringExpenses,
+  applyResetAdminPasswordViaRecovery,
   applyResetEditorPassword,
   applyResetStaffPassword,
   applyReviseNewBooking,
@@ -75,6 +81,7 @@ import {
   applySetBookingPaidStatus,
   applyToggleEditorActive,
   applyToggleStaffActive,
+  applyUpdateAdminRecoveryRelay,
   applyUpdateBooking,
   applyUpdateBookingStatus,
   applyUpdateEditingTaskProgress,
@@ -87,6 +94,7 @@ import {
   makeStudioId,
   migrateCachedStudioState,
   type CreateBookingPayload,
+  type UpdateAdminRecoveryRelayInput,
   type UpdateEditingTaskInput,
   type UpsertExpenseInput,
 } from './studioLogic';
@@ -160,9 +168,36 @@ export interface StudioContextValue {
   }) => void;
   closeWhatsAppComposer: () => void;
 
-  // Auth
+  // Auth & Admin Gmail + Mobile OTP Recovery Relay
   login: (email: string, password: string, role?: UserRole) => { ok: boolean; error?: string };
   logout: () => void;
+  changeAdminPassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => { ok: boolean; error?: string };
+  updateAdminRecoveryRelay: (
+    input: UpdateAdminRecoveryRelayInput
+  ) => { ok: boolean; mobileChanged?: boolean; error?: string };
+  requestAdminRecoveryOtp: (
+    gmail: string,
+    mobile: string
+  ) => { ok: boolean; challenge?: AdminOtpChallenge; error?: string };
+  verifyAdminRecoveryOtp: (
+    challengeId: string,
+    code: string
+  ) => { ok: boolean; error?: string; remainingAttempts?: number };
+  completeAdminRecoveryReset: (
+    challengeId: string,
+    newPassword: string
+  ) => { ok: boolean; error?: string };
+  requestRecoveryMobileVerifyOtp: (
+    gmail: string,
+    mobile: string
+  ) => { ok: boolean; challenge?: AdminOtpChallenge; error?: string };
+  confirmRecoveryMobileVerifyOtp: (
+    challengeId: string,
+    code: string
+  ) => { ok: boolean; error?: string; remainingAttempts?: number };
 
   // Demo Dataset controls (Admin only)
   loadDemoDataset: () => void;
@@ -369,6 +404,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     lastCheckedAt: new Date().toISOString(),
   });
 
+  // In-memory OTP challenge store (never persisted to localStorage)
+  const otpChallengesRef = useRef<Record<string, AdminOtpChallenge>>({});
+
   const isAdmin = currentUser?.role === 'admin';
   const isStaff = currentUser?.role === 'staff';
   const isEditor = currentUser?.role === 'editor';
@@ -563,6 +601,186 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       'info'
     );
   }, [currentUser?.role, notify]);
+
+  const changeAdminPassword = useCallback(
+    (currentPassword: string, newPassword: string) => {
+      const res = applyChangeAdminPassword(state, currentPassword, newPassword, currentUser);
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      setState((prev) => {
+        const applied = applyChangeAdminPassword(prev, currentPassword, newPassword, currentUser);
+        return applied.ok ? applied.state : prev;
+      });
+      notify('Admin password updated', 'Use your new password the next time you sign in.');
+      return { ok: true };
+    },
+    [currentUser, notify, state]
+  );
+
+  const updateAdminRecoveryRelay = useCallback(
+    (input: UpdateAdminRecoveryRelayInput) => {
+      const res = applyUpdateAdminRecoveryRelay(state, input, currentUser);
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      setState((prev) => {
+        const applied = applyUpdateAdminRecoveryRelay(prev, input, currentUser);
+        return applied.ok ? applied.state : prev;
+      });
+      notify(
+        'Recovery relay saved',
+        res.mobileChanged
+          ? 'Mobile number changed — tap Verify Mobile with OTP to confirm.'
+          : 'Linked Gmail and mobile recovery details updated.'
+      );
+      return { ok: true, mobileChanged: res.mobileChanged };
+    },
+    [currentUser, notify, state]
+  );
+
+  const requestAdminRecoveryOtp = useCallback(
+    (gmail: string, mobile: string) => {
+      const nowISO = new Date().toISOString();
+      const res = createAdminOtpChallenge({
+        security: state.settings.security,
+        gmailInput: gmail,
+        mobileInput: mobile,
+        purpose: 'account_recovery',
+        nowISO,
+        idFactory: makeId,
+      });
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      otpChallengesRef.current[res.challenge.id] = res.challenge;
+      return { ok: true, challenge: res.challenge };
+    },
+    [state.settings.security]
+  );
+
+  const verifyAdminRecoveryOtp = useCallback((challengeId: string, code: string) => {
+    const existing = otpChallengesRef.current[challengeId];
+    if (!existing || existing.purpose !== 'account_recovery') {
+      return {
+        ok: false,
+        error: 'OTP session expired or not found. Please request a fresh OTP.',
+      };
+    }
+    const nowISO = new Date().toISOString();
+    const res = verifyAdminOtpChallenge({ challenge: existing, codeInput: code, nowISO });
+    otpChallengesRef.current[challengeId] = res.challenge;
+    if (!res.ok) {
+      return { ok: false, error: res.error, remainingAttempts: res.remainingAttempts };
+    }
+    return { ok: true };
+  }, []);
+
+  const completeAdminRecoveryReset = useCallback(
+    (challengeId: string, newPassword: string) => {
+      const existing = otpChallengesRef.current[challengeId];
+      if (!existing || existing.purpose !== 'account_recovery' || !existing.verifiedAt) {
+        return {
+          ok: false,
+          error: 'Please verify your 6-digit Mobile OTP first.',
+        };
+      }
+      if (existing.consumedAt) {
+        return {
+          ok: false,
+          error: 'This recovery session has already been used. Please request a new OTP.',
+        };
+      }
+      const nowISO = new Date().toISOString();
+      if (new Date(nowISO).getTime() > new Date(existing.expiresAt).getTime()) {
+        return {
+          ok: false,
+          error: 'Your OTP verification expired. Please request a fresh OTP.',
+        };
+      }
+      const check = applyResetAdminPasswordViaRecovery(state, newPassword);
+      if (!check.ok) {
+        return { ok: false, error: check.error };
+      }
+      setState((prev) => {
+        const applied = applyResetAdminPasswordViaRecovery(prev, newPassword);
+        return applied.ok ? applied.state : prev;
+      });
+      otpChallengesRef.current[challengeId] = { ...existing, consumedAt: nowISO };
+      notify(
+        'Admin password reset',
+        'You can now sign in with your new Admin password.',
+        'success'
+      );
+      return { ok: true };
+    },
+    [notify, state]
+  );
+
+  const requestRecoveryMobileVerifyOtp = useCallback(
+    (gmail: string, mobile: string) => {
+      if (!isAdmin) {
+        return { ok: false, error: 'Only Admin can verify recovery details.' };
+      }
+      const nowISO = new Date().toISOString();
+      const res = createAdminOtpChallenge({
+        security: state.settings.security,
+        gmailInput: gmail,
+        mobileInput: mobile,
+        purpose: 'verify_mobile',
+        nowISO,
+        idFactory: makeId,
+      });
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      otpChallengesRef.current[res.challenge.id] = res.challenge;
+      return { ok: true, challenge: res.challenge };
+    },
+    [isAdmin, state.settings.security]
+  );
+
+  const confirmRecoveryMobileVerifyOtp = useCallback(
+    (challengeId: string, code: string) => {
+      if (!isAdmin) {
+        return { ok: false, error: 'Only Admin can verify recovery details.' };
+      }
+      const existing = otpChallengesRef.current[challengeId];
+      if (!existing || existing.purpose !== 'verify_mobile') {
+        return {
+          ok: false,
+          error: 'Verification OTP not found. Please send a new code.',
+        };
+      }
+      const nowISO = new Date().toISOString();
+      const verified = verifyAdminOtpChallenge({ challenge: existing, codeInput: code, nowISO });
+      otpChallengesRef.current[challengeId] = verified.challenge;
+      if (!verified.ok) {
+        return {
+          ok: false,
+          error: verified.error,
+          remainingAttempts: verified.remainingAttempts,
+        };
+      }
+      setState((prev) => {
+        const applied = applyMarkRecoveryMobileVerified(
+          prev,
+          existing.gmail,
+          existing.mobileNumber,
+          nowISO,
+          currentUser
+        );
+        return applied.ok ? applied.state : prev;
+      });
+      otpChallengesRef.current[challengeId] = {
+        ...verified.challenge,
+        consumedAt: nowISO,
+      };
+      notify('Recovery mobile verified', 'Your Gmail & Mobile OTP relay is active.');
+      return { ok: true };
+    },
+    [currentUser, isAdmin, notify]
+  );
 
   const loadDemoDataset = useCallback(() => {
     if (!isAdmin) return;
@@ -1555,6 +1773,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       closeWhatsAppComposer,
       login,
       logout,
+      changeAdminPassword,
+      updateAdminRecoveryRelay,
+      requestAdminRecoveryOtp,
+      verifyAdminRecoveryOtp,
+      completeAdminRecoveryReset,
+      requestRecoveryMobileVerifyOtp,
+      confirmRecoveryMobileVerifyOtp,
       loadDemoDataset,
       resetToCleanDefaults,
       upsertStaff,
@@ -1635,6 +1860,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       closeWhatsAppComposer,
       login,
       logout,
+      changeAdminPassword,
+      updateAdminRecoveryRelay,
+      requestAdminRecoveryOtp,
+      verifyAdminRecoveryOtp,
+      completeAdminRecoveryReset,
+      requestRecoveryMobileVerifyOtp,
+      confirmRecoveryMobileVerifyOtp,
       loadDemoDataset,
       resetToCleanDefaults,
       upsertStaff,

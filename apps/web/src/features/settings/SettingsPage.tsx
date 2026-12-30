@@ -4,10 +4,13 @@ import {
   Building,
   CalendarClock,
   Check,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   FileText,
   FolderOpen,
   KeyRound,
+  Mail,
   MessageCircle,
   Moon,
   Palette,
@@ -18,6 +21,8 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  ShieldCheck,
+  Smartphone,
   Sun,
   Trash2,
   User,
@@ -30,8 +35,10 @@ import {
   calculateBookingPricing,
   DEFAULT_TOTWAY_SETTINGS,
   formatINR,
+  type AdminOtpChallenge,
   type GstMode,
   type GstType,
+  type OtpRelayProvider,
   type PaymentMethod,
   type StaffMember,
   type WhatsAppEventKey,
@@ -151,6 +158,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
     setTheme,
     setActiveNav,
     updateSettings,
+    changeAdminPassword,
+    updateAdminRecoveryRelay,
+    requestRecoveryMobileVerifyOtp,
+    confirmRecoveryMobileVerifyOtp,
     updateTemplate,
     upsertStaff,
     toggleStaffActive,
@@ -192,6 +203,59 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
   const [newPwd, setNewPwd] = useState('');
   const [confirmPwd, setConfirmPwd] = useState('');
   const [pwdError, setPwdError] = useState('');
+
+  // Admin Gmail + Mobile OTP Recovery Relay inputs
+  const [recoveryGmailDraft, setRecoveryGmailDraft] = useState(
+    settings.security.recoveryGmail || ''
+  );
+  const [recoveryMobileDraft, setRecoveryMobileDraft] = useState(
+    settings.security.recoveryMobile || ''
+  );
+  const [relayProviderDraft, setRelayProviderDraft] = useState<OtpRelayProvider>(
+    settings.security.otpRelayProvider || 'demo_preview'
+  );
+  const [relayEndpointDraft, setRelayEndpointDraft] = useState(
+    settings.security.otpRelayEndpointUrl || ''
+  );
+  const [relaySenderDraft, setRelaySenderDraft] = useState(
+    settings.security.otpRelaySenderId || 'TOTWAY'
+  );
+  const [showRelayAdvanced, setShowRelayAdvanced] = useState(false);
+  const [recoveryRelayError, setRecoveryRelayError] = useState('');
+  const [verifyOtpChallenge, setVerifyOtpChallenge] = useState<AdminOtpChallenge | null>(null);
+  const [verifyOtpInput, setVerifyOtpInput] = useState('');
+  const [verifyOtpError, setVerifyOtpError] = useState('');
+  const [verifyNowTick, setVerifyNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    setRecoveryGmailDraft(settings.security.recoveryGmail || '');
+    setRecoveryMobileDraft(settings.security.recoveryMobile || '');
+    setRelayProviderDraft(settings.security.otpRelayProvider || 'demo_preview');
+    setRelayEndpointDraft(settings.security.otpRelayEndpointUrl || '');
+    setRelaySenderDraft(settings.security.otpRelaySenderId || 'TOTWAY');
+  }, [
+    settings.security.recoveryGmail,
+    settings.security.recoveryMobile,
+    settings.security.otpRelayProvider,
+    settings.security.otpRelayEndpointUrl,
+    settings.security.otpRelaySenderId,
+  ]);
+
+  useEffect(() => {
+    if (!verifyOtpChallenge) return;
+    setVerifyNowTick(Date.now());
+    const id = window.setInterval(() => setVerifyNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [verifyOtpChallenge]);
+
+  const verifyResendSec = verifyOtpChallenge
+    ? Math.max(
+        0,
+        Math.ceil((new Date(verifyOtpChallenge.resendAvailableAt).getTime() - verifyNowTick) / 1000)
+      )
+    : 0;
+  const isSettingsDemoOtpPreview =
+    relayProviderDraft === 'demo_preview' || !relayEndpointDraft.trim();
 
   // Confirm reset
   const [confirmReset, setConfirmReset] = useState(false);
@@ -329,10 +393,62 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
       setPwdError('New passwords do not match.');
       return;
     }
+    const res = changeAdminPassword(currentPwd, newPwd);
+    if (!res.ok) {
+      setPwdError(res.error || 'Could not update password.');
+      return;
+    }
     setCurrentPwd('');
     setNewPwd('');
     setConfirmPwd('');
-    notify('Password updated', 'Your admin password has been changed.');
+  };
+
+  const handleSaveRecoveryRelay = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoveryRelayError('');
+    const res = updateAdminRecoveryRelay({
+      recoveryGmail: recoveryGmailDraft,
+      recoveryMobile: recoveryMobileDraft,
+      otpRelayProvider: relayProviderDraft,
+      otpRelayEndpointUrl: relayEndpointDraft,
+      otpRelaySenderId: relaySenderDraft,
+    });
+    if (!res.ok) {
+      setRecoveryRelayError(res.error || 'Could not save recovery relay.');
+      return;
+    }
+    if (res.mobileChanged) {
+      setVerifyOtpChallenge(null);
+      setVerifyOtpInput('');
+      setVerifyOtpError('');
+    }
+  };
+
+  const handleStartVerifyMobileOtp = () => {
+    setRecoveryRelayError('');
+    setVerifyOtpError('');
+    const res = requestRecoveryMobileVerifyOtp(recoveryGmailDraft, recoveryMobileDraft);
+    if (!res.ok || !res.challenge) {
+      setRecoveryRelayError(res.error || 'Enter a valid Gmail and mobile number first.');
+      return;
+    }
+    setVerifyOtpChallenge(res.challenge);
+    setVerifyOtpInput('');
+    setVerifyNowTick(Date.now());
+  };
+
+  const handleConfirmVerifyMobileOtp = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyOtpChallenge) return;
+    setVerifyOtpError('');
+    const res = confirmRecoveryMobileVerifyOtp(verifyOtpChallenge.id, verifyOtpInput);
+    if (!res.ok) {
+      setVerifyOtpError(res.error || 'Incorrect OTP. Please try again.');
+      return;
+    }
+    setVerifyOtpChallenge(null);
+    setVerifyOtpInput('');
+    setVerifyOtpError('');
   };
 
   return (
@@ -1681,7 +1797,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
                       }
                     />
                   </Field>
-                  <Field label="Admin Email">
+                  <Field
+                    label="Admin Email"
+                    hint="You can sign in with this email or your linked Recovery Gmail."
+                  >
                     <Input
                       type="email"
                       value={settings.security.adminEmail}
@@ -1694,6 +1813,236 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onReplayIntro }) => 
                     />
                   </Field>
                 </div>
+
+                {/* Gmail & Mobile OTP Account Recovery Relay */}
+                <form
+                  onSubmit={handleSaveRecoveryRelay}
+                  className="pt-5 border-t border-[var(--border-subtle)] space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[var(--primary)]" />
+                      <h3 className="text-sm font-semibold text-[var(--fg)]">
+                        Gmail & Mobile OTP Recovery Relay
+                      </h3>
+                    </div>
+                    <Badge tone={settings.security.recoveryMobileVerified ? 'success' : 'warning'}>
+                      {settings.security.recoveryMobileVerified
+                        ? 'Mobile Verified'
+                        : 'Verify Mobile Pending'}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-[var(--fg-muted)]">
+                    Link your Gmail account and mobile number so you can recover Admin access with
+                    a 6-digit Mobile OTP from the Login page.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Field label="Recovery Gmail Account" required>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-[var(--fg-subtle)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Input
+                          type="email"
+                          value={recoveryGmailDraft}
+                          onChange={(e) => {
+                            setRecoveryGmailDraft(e.target.value);
+                            setRecoveryRelayError('');
+                          }}
+                          placeholder="yourname@gmail.com"
+                          className="pl-9"
+                        />
+                      </div>
+                    </Field>
+                    <Field label="Recovery Mobile Number" required>
+                      <div className="relative">
+                        <Smartphone className="w-4 h-4 text-[var(--fg-subtle)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Input
+                          type="tel"
+                          value={recoveryMobileDraft}
+                          onChange={(e) => {
+                            setRecoveryMobileDraft(e.target.value);
+                            setRecoveryRelayError('');
+                          }}
+                          placeholder="+91 98450 12345"
+                          className="pl-9"
+                        />
+                      </div>
+                    </Field>
+                  </div>
+
+                  {recoveryRelayError && (
+                    <p className="text-xs text-[var(--danger)]">{recoveryRelayError}</p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <Button variant="secondary" size="sm" type="submit">
+                      <Save className="w-3.5 h-3.5" />
+                      Save Recovery Details
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      type="button"
+                      onClick={handleStartVerifyMobileOtp}
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      Verify Mobile with OTP
+                    </Button>
+                  </div>
+
+                  {/* Inline 6-Digit Mobile OTP Verification Box */}
+                  {verifyOtpChallenge && (
+                    <div className="p-4 rounded-2xl bg-[var(--secondary)]/60 border border-[var(--border)] space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--fg)]">
+                          Verify {verifyOtpChallenge.mobileNumber}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVerifyOtpChallenge(null);
+                            setVerifyOtpInput('');
+                            setVerifyOtpError('');
+                          }}
+                          className="text-xs text-[var(--fg-subtle)] hover:text-[var(--fg)] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+
+                      {isSettingsDemoOtpPreview && (
+                        <div className="p-3 rounded-xl bg-[var(--primary)]/8 border border-[var(--primary)]/25 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs text-[var(--fg)]">
+                            Demo SMS OTP:{' '}
+                            <strong className="font-mono tracking-widest px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
+                              {verifyOtpChallenge.code}
+                            </strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVerifyOtpInput(verifyOtpChallenge.code);
+                              setVerifyOtpError('');
+                            }}
+                            className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[var(--card)] border border-[var(--primary)]/30 text-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-fg)] transition-colors cursor-pointer"
+                          >
+                            Auto-fill
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={verifyOtpInput}
+                          onChange={(e) => {
+                            setVerifyOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                            setVerifyOtpError('');
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && verifyOtpInput.length === 6) {
+                              e.preventDefault();
+                              handleConfirmVerifyMobileOtp(e);
+                            }
+                          }}
+                          placeholder="6-digit OTP"
+                          className="w-36 text-center font-mono tracking-widest"
+                        />
+                        <Button
+                          size="sm"
+                          type="button"
+                          disabled={verifyOtpInput.length !== 6}
+                          onClick={handleConfirmVerifyMobileOtp}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Confirm OTP
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          type="button"
+                          disabled={verifyResendSec > 0}
+                          onClick={handleStartVerifyMobileOtp}
+                        >
+                          {verifyResendSec > 0 ? `Resend in ${verifyResendSec}s` : 'Resend'}
+                        </Button>
+                      </div>
+                      {verifyOtpError && (
+                        <p className="text-xs text-[var(--danger)]">{verifyOtpError}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Collapsible Live SMS / OTP Relay Config (Phase 3 ready) */}
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowRelayAdvanced((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors cursor-pointer"
+                    >
+                      {showRelayAdvanced ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                      Live SMS / OTP Relay Config (Phase 3)
+                    </button>
+
+                    {showRelayAdvanced && (
+                      <div className="mt-3 p-4 rounded-2xl bg-[var(--secondary)]/45 border border-[var(--border)] space-y-3.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                          <Field label="OTP Delivery Provider">
+                            <select
+                              value={relayProviderDraft}
+                              onChange={(e) =>
+                                setRelayProviderDraft(e.target.value as OtpRelayProvider)
+                              }
+                              className="w-full h-10 px-3 rounded-[10px] bg-[var(--card)] border border-[var(--border)] text-sm text-[var(--fg)] focus:outline-none focus:border-[var(--primary)]"
+                            >
+                              <option value="demo_preview">
+                                Demo OTP Preview (In-App Preview)
+                              </option>
+                              <option value="msg91_sms">MSG91 SMS Gateway (India DLT)</option>
+                              <option value="twilio_sms">Twilio SMS / Verify</option>
+                              <option value="firebase_auth">Firebase Phone Auth</option>
+                            </select>
+                          </Field>
+                          <Field label="SMS Sender ID" hint="Up to 11 characters (e.g. TOTWAY)">
+                            <Input
+                              value={relaySenderDraft}
+                              onChange={(e) =>
+                                setRelaySenderDraft(e.target.value.toUpperCase().slice(0, 11))
+                              }
+                              placeholder="TOTWAY"
+                            />
+                          </Field>
+                        </div>
+
+                        {relayProviderDraft !== 'demo_preview' && (
+                          <Field
+                            label="Cloudflare Worker OTP Endpoint URL"
+                            hint="API secrets stay on the Worker server, never inside the browser."
+                          >
+                            <Input
+                              type="url"
+                              value={relayEndpointDraft}
+                              onChange={(e) => setRelayEndpointDraft(e.target.value)}
+                              placeholder="https://api.totwaystudios.com/auth/send-otp"
+                            />
+                          </Field>
+                        )}
+
+                        <p className="text-[11px] text-[var(--fg-subtle)]">
+                          While no live Worker endpoint is connected, Totway Studios safely shows
+                          the Demo SMS Preview so you can test OTP recovery without getting locked
+                          out.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </form>
 
                 <form
                   onSubmit={handleChangePassword}

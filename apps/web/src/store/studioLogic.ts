@@ -7,6 +7,9 @@ import {
   DEFAULT_EXPENSE_CATEGORIES,
   derivePaymentStatus,
   evaluateDeliveryReminders,
+  isValidGmailAddress,
+  isValidRecoveryMobile,
+  normalizeIndianPhone,
   paiseToRupees,
   validateOfferForBooking,
   type AppSettings,
@@ -23,6 +26,7 @@ import {
   type Hospital,
   type Invoice,
   type NotificationRecipientRole,
+  type OtpRelayProvider,
   type Payment,
   type PaymentMethod,
   type PaymentType,
@@ -263,6 +267,23 @@ export function migrateCachedStudioState(raw: DemoStoreState): DemoStoreState {
       security: {
         ...raw.settings.security,
         adminName: replaceBrand(raw.settings.security.adminName) || 'Totway Studios Admin',
+        adminPassword: raw.settings.security.adminPassword || 'totway2026',
+        recoveryGmail:
+          raw.settings.security.recoveryGmail !== undefined
+            ? raw.settings.security.recoveryGmail
+            : 'totwaystudios@gmail.com',
+        recoveryMobile:
+          raw.settings.security.recoveryMobile !== undefined
+            ? raw.settings.security.recoveryMobile
+            : '+91 98450 12345',
+        recoveryMobileVerified:
+          typeof raw.settings.security.recoveryMobileVerified === 'boolean'
+            ? raw.settings.security.recoveryMobileVerified
+            : true,
+        recoveryMobileVerifiedAt: raw.settings.security.recoveryMobileVerifiedAt,
+        otpRelayProvider: raw.settings.security.otpRelayProvider || 'demo_preview',
+        otpRelayEndpointUrl: raw.settings.security.otpRelayEndpointUrl ?? '',
+        otpRelaySenderId: raw.settings.security.otpRelaySenderId || 'TOTWAY',
       },
     },
     hospitals: (raw.hospitals ?? []).map((h) => ({
@@ -359,6 +380,23 @@ export function authenticateUser(
         role: 'editor',
         lastLoginAt: now,
       },
+    };
+  }
+
+  const adminEmail = (state.settings.security.adminEmail || 'admin@totwaystudios.com')
+    .trim()
+    .toLowerCase();
+  const linkedGmail = (state.settings.security.recoveryGmail || '').trim().toLowerCase();
+  const expectedPassword = (state.settings.security.adminPassword || 'totway2026').trim();
+
+  const emailMatches =
+    cleanEmail === adminEmail || (Boolean(linkedGmail) && cleanEmail === linkedGmail);
+
+  if (!emailMatches || cleanPass !== expectedPassword) {
+    return {
+      ok: false,
+      error:
+        'Invalid admin email or password. Use "Forgot password?" to recover access via Mobile OTP.',
     };
   }
 
@@ -2615,6 +2653,195 @@ export function applyMarkNotificationsRead(
       if (notificationId && n.id !== notificationId) return n;
       return n.isRead ? n : { ...n, isRead: true };
     }),
+  };
+}
+
+export interface UpdateAdminRecoveryRelayInput {
+  recoveryGmail: string;
+  recoveryMobile: string;
+  otpRelayProvider?: OtpRelayProvider;
+  otpRelayEndpointUrl?: string;
+  otpRelaySenderId?: string;
+}
+
+/**
+ * Persists a new Admin password after validating the current Admin password.
+ */
+export function applyChangeAdminPassword(
+  state: DemoStoreState,
+  currentPassword: string,
+  newPassword: string,
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; ok: boolean; error?: string } {
+  if (actorUser && actorUser.role !== 'admin') {
+    return { state, ok: false, error: 'Only Admin can change the Admin password.' };
+  }
+  const expectedCurrent = (state.settings.security.adminPassword || 'totway2026').trim();
+  const cleanCurrent = (currentPassword || '').trim();
+  const cleanNew = (newPassword || '').trim();
+
+  if (!cleanCurrent || !cleanNew) {
+    return { state, ok: false, error: 'Please enter your current and new password.' };
+  }
+  if (cleanCurrent !== expectedCurrent) {
+    return { state, ok: false, error: 'Current password is incorrect.' };
+  }
+  if (cleanNew.length < 8) {
+    return { state, ok: false, error: 'New password must be at least 8 characters.' };
+  }
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      settings: {
+        ...state.settings,
+        security: {
+          ...state.settings.security,
+          adminPassword: cleanNew,
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Saves Admin Recovery Gmail + Mobile Number + SMS OTP Relay provider settings.
+ * Automatically resets `recoveryMobileVerified` if the normalized mobile number changed.
+ */
+export function applyUpdateAdminRecoveryRelay(
+  state: DemoStoreState,
+  input: UpdateAdminRecoveryRelayInput,
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; ok: boolean; mobileChanged: boolean; error?: string } {
+  if (actorUser && actorUser.role !== 'admin') {
+    return {
+      state,
+      ok: false,
+      mobileChanged: false,
+      error: 'Only Admin can update recovery relay settings.',
+    };
+  }
+
+  const cleanGmail = (input.recoveryGmail || '').trim().toLowerCase();
+  const cleanMobile = (input.recoveryMobile || '').trim();
+
+  if (!cleanGmail || !isValidGmailAddress(cleanGmail)) {
+    return {
+      state,
+      ok: false,
+      mobileChanged: false,
+      error: 'Please enter a valid Gmail address ending with @gmail.com.',
+    };
+  }
+  if (!cleanMobile || !isValidRecoveryMobile(cleanMobile)) {
+    return {
+      state,
+      ok: false,
+      mobileChanged: false,
+      error: 'Please enter a valid 10-digit mobile number for OTP recovery.',
+    };
+  }
+
+  const prevNorm = normalizeIndianPhone(state.settings.security.recoveryMobile || '');
+  const nextNorm = normalizeIndianPhone(cleanMobile);
+  const mobileChanged = prevNorm !== nextNorm;
+
+  return {
+    ok: true,
+    mobileChanged,
+    state: {
+      ...state,
+      settings: {
+        ...state.settings,
+        security: {
+          ...state.settings.security,
+          recoveryGmail: cleanGmail,
+          recoveryMobile: cleanMobile,
+          recoveryMobileVerified: mobileChanged
+            ? false
+            : state.settings.security.recoveryMobileVerified,
+          recoveryMobileVerifiedAt: mobileChanged
+            ? undefined
+            : state.settings.security.recoveryMobileVerifiedAt,
+          otpRelayProvider: input.otpRelayProvider ?? state.settings.security.otpRelayProvider,
+          otpRelayEndpointUrl:
+            input.otpRelayEndpointUrl !== undefined
+              ? input.otpRelayEndpointUrl.trim()
+              : state.settings.security.otpRelayEndpointUrl,
+          otpRelaySenderId:
+            input.otpRelaySenderId !== undefined
+              ? input.otpRelaySenderId.trim().toUpperCase().slice(0, 11)
+              : state.settings.security.otpRelaySenderId,
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Marks the linked Admin recovery mobile number as verified after a successful OTP check.
+ */
+export function applyMarkRecoveryMobileVerified(
+  state: DemoStoreState,
+  gmail: string,
+  mobile: string,
+  nowISO: string = new Date().toISOString(),
+  actorUser?: SessionUser | null
+): { state: DemoStoreState; ok: boolean; error?: string } {
+  if (actorUser && actorUser.role !== 'admin') {
+    return { state, ok: false, error: 'Only Admin can verify recovery details.' };
+  }
+  const cleanGmail = (gmail || '').trim().toLowerCase();
+  const cleanMobile = (mobile || '').trim();
+  if (!isValidGmailAddress(cleanGmail)) {
+    return { state, ok: false, error: 'Please enter a valid Gmail address.' };
+  }
+  if (!isValidRecoveryMobile(cleanMobile)) {
+    return { state, ok: false, error: 'Please enter a valid 10-digit mobile number.' };
+  }
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      settings: {
+        ...state.settings,
+        security: {
+          ...state.settings.security,
+          recoveryGmail: cleanGmail,
+          recoveryMobile: cleanMobile,
+          recoveryMobileVerified: true,
+          recoveryMobileVerifiedAt: nowISO,
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Resets the Admin password after Mobile OTP recovery has been verified.
+ */
+export function applyResetAdminPasswordViaRecovery(
+  state: DemoStoreState,
+  newPassword: string
+): { state: DemoStoreState; ok: boolean; error?: string } {
+  const cleanNew = (newPassword || '').trim();
+  if (cleanNew.length < 8) {
+    return { state, ok: false, error: 'New password must be at least 8 characters.' };
+  }
+  return {
+    ok: true,
+    state: {
+      ...state,
+      settings: {
+        ...state.settings,
+        security: {
+          ...state.settings.security,
+          adminPassword: cleanNew,
+        },
+      },
+    },
   };
 }
 
